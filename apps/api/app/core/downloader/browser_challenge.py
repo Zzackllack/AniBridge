@@ -65,6 +65,9 @@ _T = TypeVar("_T")
 
 # s.to labels its player buttons in German; AniBridge uses English names.
 _STO_LANGUAGE_LABELS = {"German Dub": "Deutsch", "English Dub": "Englisch"}
+# Allowance on top of BROWSER_CHALLENGE_TIMEOUT_SECONDS for one solve's
+# browser start-up and page loads (aniworld's page load limit is 30 s).
+_SOLVE_OVERHEAD_SECONDS = 60
 
 DISABLED_HINT = (
     "Set BROWSER_CHALLENGE_SOLVING=true with a browser-enabled image "
@@ -408,7 +411,18 @@ def _solve_sto_gate(
     fresh cookies after the caller saw the gate; the caller then retries.
     """
     host = _hostname(redirect_url)
-    with _host_lock(host):
+    lock = _host_lock(host)
+    # Wait for at most one solve already running for this host.
+    if not lock.acquire(
+        timeout=BROWSER_CHALLENGE_TIMEOUT_SECONDS + _SOLVE_OVERHEAD_SECONDS
+    ):
+        raise _verification_error(
+            "Serienstream redirect gate: another browser verification for this "
+            "host is still running.",
+            stage="Serienstream redirect gate",
+            host=host,
+        )
+    try:
         if _generation(host) != seen_generation:
             return None
 
@@ -438,6 +452,8 @@ def _solve_sto_gate(
                 logger.warning("Could not keep browser cookies: {}", exc)
         else:
             _mark_failed(host)
+    finally:
+        lock.release()
 
     if not reached_provider:
         raise _verification_error(

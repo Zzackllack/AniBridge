@@ -526,3 +526,27 @@ def test_browser_is_not_started_without_the_guard(monkeypatch):
     with pytest.raises(ProviderVerificationRequiredError, match="unguarded"):
         bc.fetch_challenge_page_html(EMBED, stage="VOE page")
     assert started == []
+
+
+def test_host_lock_wait_is_bounded(monkeypatch, solver):
+    """A request waits for at most one running solve on the same host."""
+    import time
+
+    monkeypatch.setattr(bc, "BROWSER_CHALLENGE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(bc, "_SOLVE_OVERHEAD_SECONDS", 0.05)
+    lock = bc._host_lock("serienstream.to")
+    lock.acquire()  # another thread's solve that never finishes
+    try:
+        started = time.monotonic()
+        with pytest.raises(ProviderVerificationRequiredError, match="still running"):
+            bc._solve_sto_gate(
+                episode_url=EPISODE,
+                redirect_url=REDIRECT,
+                provider_name="VOE",
+                language="German Dub",
+                seen_generation=0,
+            )
+        assert time.monotonic() - started < 1
+    finally:
+        lock.release()
+    assert solver == []

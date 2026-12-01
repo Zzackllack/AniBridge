@@ -65,8 +65,9 @@ AniBridge centralizes configuration in `apps/api/app/config.py`. Values are deri
     - `BROWSER_CHALLENGE_SOLVING` — Opt-in browser fallback for the s.to
       redirect gate and VOE DDoS-Guard (default `false`; needs
       `ANIBRIDGE_BROWSER=true` image).
-    - `BROWSER_CHALLENGE_TIMEOUT_SECONDS` — Bound for one browser solve and
-      for waiting on a browser slot (default `90`, minimum `10`).
+    - `BROWSER_CHALLENGE_TIMEOUT_SECONDS` — Challenge time of one browser
+      solve (plus ~60 s start-up/page loads) and the browser-slot wait; the
+      same-host wait is bounded by this + 60 s (default `90`, minimum `10`).
 28. `MAX_CONCURRENCY` — Thread pool size (default `3`).
 29. `DOWNLOAD_RATE_LIMIT_BYTES_PER_SEC` — Per-download yt-dlp rate cap (`0` disables).
 30. `INDEXER_NAME` — Torznab display name (default `AniBridge Torznab`).
