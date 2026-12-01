@@ -366,7 +366,13 @@ def resolve_sto_redirect(
             if transport_failures > PROVIDER_REDIRECT_RETRIES:
                 raise
             continue
-        except ProviderVerificationRequiredError:
+        except ProviderVerificationRequiredError as exc:
+            challenged_url = exc.url or redirect_url
+            if _hostname(challenged_url) != host:
+                # The redirect worked; the video host (e.g. VOE's DDoS-Guard)
+                # is challenging. That is not the Serienstream gate: hand the
+                # URL to the video-host flow, which has its own handling.
+                return challenged_url
             gate_attempts += 1
             if gate_attempts > 2:
                 raise _verification_error(

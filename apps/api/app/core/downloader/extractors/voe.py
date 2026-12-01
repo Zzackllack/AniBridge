@@ -240,7 +240,10 @@ def resolve_direct_link_from_redirect(*, redirect_url: str, site: str) -> str:
         try:
             final_url, html = fetch_provider_page(url=current_url, headers=headers)
         except ProviderVerificationRequiredError as exc:
-            if not _can_open_in_browser(current_url):
+            # Judge and open the page that was challenged, which may sit at
+            # the end of a redirect chain that started on a catalogue.
+            challenged_url = exc.url or current_url
+            if not _can_open_in_browser(challenged_url):
                 raise ProviderVerificationRequiredError(
                     "Provider access requires interactive verification. "
                     + browser_challenge.DISABLED_HINT,
@@ -250,9 +253,9 @@ def resolve_direct_link_from_redirect(*, redirect_url: str, site: str) -> str:
                     retry_after_seconds=PROVIDER_CHALLENGE_BACKOFF_SECONDS,
                 ) from exc
             # e.g. VOE's DDoS-Guard: use the page a real browser received.
-            final_url = current_url
+            final_url = challenged_url
             html = browser_challenge.fetch_challenge_page_html(
-                current_url, stage="VOE page"
+                challenged_url, stage="VOE page"
             )
 
         if final_url != current_url:

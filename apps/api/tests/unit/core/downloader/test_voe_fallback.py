@@ -619,7 +619,9 @@ def test_voe_direct_link_reports_turnstile_requirement(monkeypatch):
     assert exc_info.value.retry_after_seconds == 5
 
 
-def _challenged_voe_chain(monkeypatch, *, enabled: bool):
+def _challenged_voe_chain(
+    monkeypatch, *, enabled: bool, challenged_url: str | None = None
+):
     """Make the first VOE page a challenge; return the browser-call log."""
     from aniworld.extractors.provider import voe as upstream_voe
 
@@ -639,7 +641,11 @@ def _challenged_voe_chain(monkeypatch, *, enabled: bool):
     def _fetch(*, url: str, headers: dict[str, str]):
         del headers
         raise ProviderVerificationRequiredError(
-            "challenge", stage="VOE page", status_code=403, host="voe.sx"
+            "challenge",
+            stage="VOE page",
+            status_code=403,
+            host="voe.sx",
+            url=challenged_url,
         )
 
     browser_calls: list[str] = []
@@ -690,3 +696,26 @@ def test_voe_challenge_without_browser_names_the_opt_in(monkeypatch, enabled, ur
     ):
         voe_module.resolve_direct_link_from_redirect(redirect_url=url, site="s.to")
     assert browser_calls == []
+
+
+def test_catalogue_redirect_to_challenged_voe_opens_the_voe_page(monkeypatch):
+    """An AniWorld redirect ending on a challenged VOE page is still solvable.
+
+    Eligibility and navigation use the challenged URL from the error, not
+    the catalogue URL the chain started on.
+    """
+    monkeypatch.setattr(
+        "app.core.downloader.extractors.voe.CATALOG_SITE_CONFIGS",
+        {"aniworld.to": {"base_url": "https://aniworld.to"}},
+    )
+    voe_module, browser_calls = _challenged_voe_chain(
+        monkeypatch, enabled=True, challenged_url="https://voe.sx/e/abc"
+    )
+
+    assert (
+        voe_module.resolve_direct_link_from_redirect(
+            redirect_url="https://aniworld.to/redirect/123", site="aniworld.to"
+        )
+        == "https://cdn.example/master.m3u8"
+    )
+    assert browser_calls == ["https://voe.sx/e/abc"]

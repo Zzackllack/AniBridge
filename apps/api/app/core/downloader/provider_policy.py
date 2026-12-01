@@ -200,7 +200,8 @@ def _validate_request_url(url: str, *, stage: str) -> tuple[str, int, str]:
 
 def _raise_for_response(response: requests.Response, *, stage: str) -> None:
     status_code = int(response.status_code)
-    host = urlparse(str(response.url)).hostname
+    url = str(response.url)
+    host = urlparse(url).hostname
     body = response.text or ""
     if looks_like_verification_page(body):
         raise ProviderVerificationRequiredError(
@@ -208,6 +209,7 @@ def _raise_for_response(response: requests.Response, *, stage: str) -> None:
             stage=stage,
             status_code=status_code,
             host=host,
+            url=url,
         )
     if status_code in {404, 410}:
         raise SourceUnavailableError(
@@ -215,6 +217,7 @@ def _raise_for_response(response: requests.Response, *, stage: str) -> None:
             stage=stage,
             status_code=status_code,
             host=host,
+            url=url,
         )
     if status_code >= 400:
         raise ProviderTransportError(
@@ -222,6 +225,7 @@ def _raise_for_response(response: requests.Response, *, stage: str) -> None:
             stage=stage,
             status_code=status_code,
             host=host,
+            url=url,
         )
 
 

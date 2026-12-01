@@ -362,9 +362,7 @@ def test_credentials_are_dropped_when_a_redirect_changes_host(monkeypatch):
     def _request(url, **kwargs):
         seen.append((url, dict(kwargs["headers"])))
         if url.startswith("https://serienstream.to/r"):
-            return FakeResponse(
-                302, url, headers={"Location": "https://voe.sx/e/abc"}
-            )
+            return FakeResponse(302, url, headers={"Location": "https://voe.sx/e/abc"})
         if url == "https://voe.sx/e/abc":
             return FakeResponse(
                 302, url, headers={"Location": "https://serienstream.to/back"}
@@ -391,3 +389,21 @@ def test_credentials_are_dropped_when_a_redirect_changes_host(monkeypatch):
     # Credentials stay dropped even if the chain returns to the first host.
     assert seen[-1][0] == "https://serienstream.to/back"
 
+
+def test_classified_errors_carry_the_challenged_url(monkeypatch):
+    """The URL at the end of the redirect chain is kept on the error."""
+
+    def _request(url, **_kwargs):
+        if url.startswith("https://serienstream.to/r"):
+            return FakeResponse(302, url, headers={"Location": "https://voe.sx/e/abc"})
+        return FakeResponse(403, url, text=DDOS_GUARD_CHALLENGE)
+
+    monkeypatch.setattr(provider_policy, "_request_pinned_https", _request)
+    with pytest.raises(ProviderVerificationRequiredError) as exc_info:
+        provider_policy.fetch_verified_response(
+            "https://serienstream.to/r?t=x",
+            stage="VOE redirect",
+            timeout_seconds=4,
+        )
+    assert exc_info.value.url == "https://voe.sx/e/abc"
+    assert exc_info.value.host == "voe.sx"

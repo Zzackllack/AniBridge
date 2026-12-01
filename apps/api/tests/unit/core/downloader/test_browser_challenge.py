@@ -373,3 +373,23 @@ def test_upstream_env_defaults_cannot_enable_runtime_installs(monkeypatch):
         "ANIWORLD_CAPTCHA_MANUAL": "0",
         "ANIWORLD_UBLOCK": "0",
     }
+
+
+def test_video_host_challenge_is_not_treated_as_the_sto_gate(monkeypatch, solver):
+    """A DDoS-Guard page on VOE behind /r?t= goes to the video-host flow.
+
+    The Serienstream solver must not start, and Serienstream must not be
+    paused, because the gate itself was passed.
+    """
+
+    def _fetch(url, *, stage, headers, timeout_seconds):
+        del url, headers, timeout_seconds
+        raise ProviderVerificationRequiredError(
+            "challenge", stage=stage, host="voe.sx", url=EMBED
+        )
+
+    monkeypatch.setattr(bc, "fetch_verified_response", _fetch)
+
+    assert _resolve() == EMBED
+    assert solver == []
+    assert "serienstream.to" not in bc._cooldown_until
