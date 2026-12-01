@@ -40,6 +40,12 @@ def _isolated_state(monkeypatch):
     monkeypatch.setattr(bc, "_host_locks", {})
     monkeypatch.setattr(bc, "_cooldown_until", {})
     monkeypatch.setattr(bc, "_browser_slots", None)
+    # The navigation guard wraps aniworld's launcher; undo it after each test.
+    import aniworld.playwright.captcha as captcha
+
+    monkeypatch.setattr(
+        captcha, "_launch_browser_context", captcha._launch_browser_context
+    )
     monkeypatch.setattr(bc, "BROWSER_CHALLENGE_SOLVING", True)
     monkeypatch.setattr(bc, "PROVIDER_REDIRECT_RETRIES", 0)
     monkeypatch.setattr(bc, "prepare_aniworld_home", lambda: None)
@@ -393,3 +399,130 @@ def test_video_host_challenge_is_not_treated_as_the_sto_gate(monkeypatch, solver
     assert _resolve() == EMBED
     assert solver == []
     assert "serienstream.to" not in bc._cooldown_until
+
+
+@pytest.mark.parametrize(
+    ("url", "allowed"),
+    [
+        ("https://voe.sx/e/abc", True),
+        ("wss://challenges.example/ws", True),
+        ("data:text/html,hi", True),
+        ("blob:https://voe.sx/123", True),
+        ("http://127.0.0.1:8000/", False),
+        ("http://localhost/", False),
+        ("http://192.168.1.29/api", False),
+        ("http://[::1]/", False),
+        ("file:///etc/passwd", False),
+        ("chrome://settings", False),
+    ],
+)
+def test_browser_requests_must_target_public_hosts(monkeypatch, url, allowed):
+    """Chromium gets the same public-host policy as the HTTP transport."""
+    from app.core.downloader import provider_policy
+
+    def _public(host):
+        return host in {"voe.sx", "challenges.example"}
+
+    monkeypatch.setattr(bc, "host_is_public", _public)
+    assert bc._browser_url_allowed(url, {}) is allowed
+    # The real check agrees for literal private addresses (no DNS needed).
+    if url.startswith(("http://127.", "http://192.168.", "http://[::1]")):
+        assert not provider_policy.host_is_public(urlparse_host(url))
+
+
+def urlparse_host(url: str) -> str:
+    from urllib.parse import urlparse
+
+    return urlparse(url).hostname or ""
+
+
+class _FakeRoute:
+    def __init__(self, url: str) -> None:
+        self.request = type("Req", (), {"url": url})()
+        self.outcome: str | None = None
+
+    def fallback(self) -> None:
+        self.outcome = "fallback"
+
+    def abort(self, error_code=None) -> None:
+        self.outcome = f"abort:{error_code}"
+
+
+class _FakeContext:
+    def __init__(self) -> None:
+        self.routes: list[tuple[str, object]] = []
+
+    def route(self, pattern, handler) -> None:
+        self.routes.append((pattern, handler))
+
+
+def test_guard_aborts_private_redirect_targets(monkeypatch):
+    """Every request in the context is checked, including redirect hops."""
+    monkeypatch.setattr(bc, "host_is_public", lambda host: host == "voe.sx")
+    context = _FakeContext()
+    bc._guard_browser_context(context)
+    [(pattern, handler)] = context.routes
+    assert pattern == "**/*"
+
+    public, private = _FakeRoute(EMBED), _FakeRoute("http://127.0.0.1:8000/")
+    handler(public)
+    handler(private)
+    assert public.outcome == "fallback"
+    assert private.outcome == "abort:blockedbyclient"
+
+
+def test_every_aniworld_browser_context_gets_the_guard(monkeypatch):
+    """The wrapped launcher guards each new context, and wraps only once."""
+    import aniworld.playwright.captcha as captcha
+
+    contexts: list[_FakeContext] = []
+    launches: list[dict] = []
+
+    class _Chromium:
+        executable_path = "/opt/chrome"
+
+        def launch(self, **options):
+            launches.append(options)
+            return "browser"
+
+    def _launch(runtime, offscreen=False):
+        del offscreen
+        # aniworld reads the path and launches through runtime.chromium.
+        assert runtime.chromium.executable_path == "/opt/chrome"
+        runtime.chromium.launch(headless=False, args=["--x"])
+        context = _FakeContext()
+        contexts.append(context)
+        return type("Handle", (), {"context": context, "close": lambda self: None})()
+
+    monkeypatch.setattr(captcha, "_launch_browser_context", _launch)
+    monkeypatch.setattr(
+        bc.browser_proxy, "proxy_server_url", lambda: "http://127.0.0.1:9"
+    )
+    bc._install_navigation_guard()
+    bc._install_navigation_guard()
+    runtime = type("Runtime", (), {"chromium": _Chromium()})()
+    captcha._launch_browser_context(runtime, offscreen=True)
+
+    assert getattr(captcha._launch_browser_context, "_anibridge_guarded", False)
+    assert len(contexts) == 1 and len(contexts[0].routes) == 1
+    [options] = launches
+    assert options["proxy"] == {"server": "http://127.0.0.1:9"}
+    assert options["args"][0] == "--x"
+    assert (
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in (options["args"])
+    )
+
+
+def test_browser_is_not_started_without_the_guard(monkeypatch):
+    """If aniworld drops its launcher hook, no unguarded browser runs."""
+    import aniworld.playwright.captcha as captcha
+
+    started: list[str] = []
+    monkeypatch.delattr(captcha, "_launch_browser_context")
+    monkeypatch.setattr(
+        captcha, "solve_captcha_page", lambda url: started.append(url) or "x"
+    )
+
+    with pytest.raises(ProviderVerificationRequiredError, match="unguarded"):
+        bc.fetch_challenge_page_html(EMBED, stage="VOE page")
+    assert started == []

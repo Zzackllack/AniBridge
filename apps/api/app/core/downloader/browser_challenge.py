@@ -39,6 +39,7 @@ from app.config import (
     PROVIDER_REDIRECT_RETRIES,
     PROVIDER_REDIRECT_TIMEOUT_SECONDS,
 )
+from app.core.downloader import browser_proxy
 from app.core.downloader.errors import (
     ProviderResolutionError,
     ProviderTransportError,
@@ -206,6 +207,130 @@ def _apply_browser_policy() -> None:
     os.environ["ANIWORLD_CAPTCHA_TIMEOUT"] = str(BROWSER_CHALLENGE_TIMEOUT_SECONDS)
 
 
+_NETWORK_SCHEMES = frozenset({"http", "https", "ws", "wss"})
+_LOCAL_SCHEMES = frozenset({"about", "blob", "data"})
+
+
+def _browser_url_allowed(url: str, cache: dict[str, bool]) -> bool:
+    """Whether Chromium may request ``url``.
+
+    Mirrors the HTTP transport's policy: network requests must target hosts
+    that resolve only to public addresses. ``cache`` holds one browser
+    session's per-host answers.
+    """
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    if scheme in _LOCAL_SCHEMES:
+        return True
+    host = (parsed.hostname or "").lower()
+    if scheme not in _NETWORK_SCHEMES or not host:
+        return False
+    if host not in cache:
+        cache[host] = host_is_public(host)
+    return cache[host]
+
+
+def _guard_browser_context(context) -> None:
+    """Abort every browser request to a non-public address.
+
+    Covers navigations, redirects, subframes and subresources of all pages
+    in the context, not only the first URL. Allowed requests fall through
+    unchanged (``fallback``), so Patchright's own handling still applies.
+    """
+    cache: dict[str, bool] = {}
+    reported: set[str] = set()
+
+    def _handle(route) -> None:
+        url = route.request.url
+        if _browser_url_allowed(url, cache):
+            route.fallback()
+            return
+        origin = describe_url(url)
+        if origin not in reported:  # e.g. DNS-blocked ad hosts repeat a lot
+            reported.add(origin)
+            logger.warning(
+                "Blocked browser request to a non-public address: {}", origin
+            )
+        route.abort("blockedbyclient")
+
+    context.route("**/*", _handle)
+
+
+class _ProxiedChromium:
+    """Patchright ``BrowserType`` that launches through the browser proxy."""
+
+    def __init__(self, chromium, proxy_url: str) -> None:
+        self._chromium = chromium
+        self._proxy_url = proxy_url
+
+    def __getattr__(self, name: str):
+        return getattr(self._chromium, name)
+
+    def _with_proxy(self, options: dict) -> dict:
+        options["proxy"] = {"server": self._proxy_url}
+        # WebRTC UDP would otherwise reach addresses directly, past the proxy.
+        options["args"] = [
+            *(options.get("args") or []),
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ]
+        return options
+
+    def launch(self, **options):
+        return self._chromium.launch(**self._with_proxy(options))
+
+    def launch_persistent_context(self, user_data_dir, **options):
+        return self._chromium.launch_persistent_context(
+            user_data_dir, **self._with_proxy(options)
+        )
+
+
+class _ProxiedRuntime:
+    """Patchright runtime whose ``chromium`` always uses the browser proxy."""
+
+    def __init__(self, runtime, proxy_url: str) -> None:
+        self._runtime = runtime
+        self.chromium = _ProxiedChromium(runtime.chromium, proxy_url)
+
+    def __getattr__(self, name: str):
+        return getattr(self._runtime, name)
+
+
+def _install_navigation_guard() -> None:
+    """Confine every aniworld browser to public addresses.
+
+    aniworld creates its browser inside its helpers, so its launcher is
+    wrapped: Chromium is launched through ``browser_proxy`` (enforces the
+    policy for every connection, including redirect hops, which Playwright
+    routes never see), and each context also gets ``_guard_browser_context``
+    for fast, logged blocks. If aniworld stops exposing the launcher, fail
+    closed: no unguarded browser is started.
+    """
+    import aniworld.playwright.captcha as captcha  # type: ignore
+
+    with _state_lock:
+        launch = getattr(captcha, "_launch_browser_context", None)
+        if launch is None:
+            raise RuntimeError(
+                "aniworld.playwright.captcha._launch_browser_context is "
+                "missing; refusing to start an unguarded browser"
+            )
+        if getattr(launch, "_anibridge_guarded", False):
+            return
+
+        def _guarded_launch(runtime, offscreen=False):
+            proxied = _ProxiedRuntime(runtime, browser_proxy.proxy_server_url())
+            handle = launch(proxied, offscreen=offscreen)
+            try:
+                _guard_browser_context(handle.context)
+            except Exception:
+                handle.close()
+                raise
+            return handle
+
+        _guarded_launch._anibridge_guarded = True  # type: ignore[attr-defined]
+        captcha._launch_browser_context = _guarded_launch
+
+
 def _mark_failed(host: str) -> None:
     """Pause browser attempts for ``host`` after a failed verification."""
     with _state_lock:
@@ -247,6 +372,7 @@ def _run_browser(stage: str, host: str, solve: Callable[[], _T]) -> _T:
         logger.info(
             "Opening browser for {} at {}", stage, describe_url(f"https://{host}")
         )
+        _install_navigation_guard()
         return solve()
     except ProviderResolutionError:
         _mark_failed(host)

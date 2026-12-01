@@ -102,6 +102,11 @@ def test_real_installed_aniworld_contracts(tmp_path: Path) -> None:
             "episode_url", "provider_name", "language_label", "redirect_url",
         ]
         assert hasattr(config.GLOBAL_SESSION, "cookies")
+        # The browser guard wraps this launcher (see browser_challenge).
+        assert list(
+            inspect.signature(captcha._launch_browser_context).parameters
+        ) == ["runtime", "offscreen"]
+        assert "context" in inspect.signature(captcha._BrowserHandle).parameters
 
         html = "<script>var sources = {'hls': 'https://cdn.example/master.m3u8'};</script>"
         assert extract_voe_source_from_html(html) == "https://cdn.example/master.m3u8"
