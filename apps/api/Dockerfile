@@ -36,6 +36,8 @@ COPY --from=deps /app/.venv /app/.venv
 # --build-arg ANIBRIDGE_BROWSER=true): Patchright's Chromium plus only its
 # runtime libraries, Xvfb (aniworld runs Chromium headed) and one font.
 # Browsers live in a root-owned, world-readable path used by appuser.
+# Chromium also needs a writable $HOME (crashpad database, profile caches);
+# system users default to /nonexistent, so appuser gets a real home here.
 ARG ANIBRIDGE_BROWSER=false
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN if [ "${ANIBRIDGE_BROWSER}" = "true" ]; then \
@@ -47,6 +49,8 @@ RUN if [ "${ANIBRIDGE_BROWSER}" = "true" ]; then \
         libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
         libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
       && python -m patchright install --no-shell chromium \
+      && install -d -m 0700 -o appuser -g appgroup /home/appuser \
+      && usermod -d /home/appuser appuser \
       && rm -rf /var/lib/apt/lists/* /root/.cache; \
     fi
 
