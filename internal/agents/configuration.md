@@ -10,6 +10,7 @@ AniBridge centralizes configuration in `apps/api/app/config.py`. Values are deri
 - Torznab: `INDEXER_NAME`, `INDEXER_API_KEY`, `TORZNAB_*`
 - Downloader: `PROVIDER_ORDER` (input env var, mapped at runtime to `VIDEO_HOST_ORDER`), `PROVIDER_REDIRECT_TIMEOUT_SECONDS`,
   `PROVIDER_REDIRECT_RETRIES`, `PROVIDER_CHALLENGE_BACKOFF_SECONDS`,
+  `BROWSER_CHALLENGE_SOLVING`, `BROWSER_CHALLENGE_TIMEOUT_SECONDS`,
   `MAX_CONCURRENCY`, `DOWNLOAD_RATE_LIMIT_BYTES_PER_SEC`,
   `DOWNLOADS_TTL_HOURS`, `CLEANUP_SCAN_INTERVAL_MIN`
 - STRM: `STRM_FILES_MODE`, `STRM_PROXY_*`
@@ -19,10 +20,14 @@ AniBridge centralizes configuration in `apps/api/app/config.py`. Values are deri
   that never started downloading, inspect logs for provider redirect timeouts and
   tune `PROVIDER_REDIRECT_TIMEOUT_SECONDS` / `PROVIDER_REDIRECT_RETRIES`
   before changing download-layer settings.
-- s.to/Turnstile note: Serienstream can return a Turnstile page for `/r?t=...`
-  redirect tokens. AniBridge reports a bounded verification-required failure;
-  it does not launch a browser or sleep in a download worker. The error carries
-  the suggested cool-down from `PROVIDER_CHALLENGE_BACKOFF_SECONDS`.
+- s.to/Turnstile note: Serienstream answers `/r?t=...` redirect tokens with a
+  `frameBridge` gate document (or a Turnstile page). By default AniBridge
+  reports a bounded verification-required failure; it does not launch a
+  browser or sleep in a download worker. The error carries the suggested
+  cool-down from `PROVIDER_CHALLENGE_BACKOFF_SECONDS`. With
+  `BROWSER_CHALLENGE_SOLVING=true` (browser image), `app/core/downloader/
+  browser_challenge.py` passes the gate via aniworld's `solve_sto_modal` and
+  reuses the browser cookies per host.
 - Update notifier: `ANIBRIDGE_UPDATE_CHECK`, GitHub owner/repo/token, GHCR image reference
 - Logging: `LOG_LEVEL`, progress toggles
 
@@ -56,7 +61,12 @@ AniBridge centralizes configuration in `apps/api/app/config.py`. Values are deri
 26. `PROVIDER_REDIRECT_RETRIES` — Extra retry attempts for transient video-host redirect failures (default `2`).
 27. `PROVIDER_CHALLENGE_BACKOFF_SECONDS` — Suggested operator cool-down
     reported with verification-required failures (default `300`); workers do
-    not sleep or launch a browser.
+    not sleep. Also the per-host pause after a failed browser attempt.
+    - `BROWSER_CHALLENGE_SOLVING` — Opt-in browser fallback for the s.to
+      redirect gate and VOE DDoS-Guard (default `false`; needs
+      `ANIBRIDGE_BROWSER=true` image).
+    - `BROWSER_CHALLENGE_TIMEOUT_SECONDS` — Bound for one browser solve and
+      for waiting on a browser slot (default `90`, minimum `10`).
 28. `MAX_CONCURRENCY` — Thread pool size (default `3`).
 29. `DOWNLOAD_RATE_LIMIT_BYTES_PER_SEC` — Per-download yt-dlp rate cap (`0` disables).
 30. `INDEXER_NAME` — Torznab display name (default `AniBridge Torznab`).

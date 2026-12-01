@@ -78,6 +78,7 @@ Related specials-mapping controls are documented in:
 
 - AniBridge does not control AniWorld uptime, layout changes, or regional blocking.
 - VOE resolution uses the installed upstream HTML decoder through AniBridge's
-  bounded verified transport. It does not invoke upstream browser solving.
+  bounded verified transport. Upstream browser solving is used only with
+  `BROWSER_CHALLENGE_SOLVING=true` (see the Serienstream page).
 - AniWorld-side changes can temporarily affect search quality or episode resolution.
 - The legal situation and site terms may change. Re-check them regularly.
