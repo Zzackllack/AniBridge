@@ -617,3 +617,76 @@ def test_voe_direct_link_reports_turnstile_requirement(monkeypatch):
     with pytest.raises(ProviderVerificationRequiredError) as exc_info:
         episode.get_direct_link("VOE", "German Dub")
     assert exc_info.value.retry_after_seconds == 5
+
+
+def _challenged_voe_chain(monkeypatch, *, enabled: bool):
+    """Make the first VOE page a challenge; return the browser-call log."""
+    from aniworld.extractors.provider import voe as upstream_voe
+
+    from app.core.downloader import browser_challenge
+    from app.core.downloader.errors import ProviderVerificationRequiredError
+    from app.core.downloader.extractors import voe as voe_module
+
+    monkeypatch.setattr(browser_challenge, "BROWSER_CHALLENGE_SOLVING", enabled)
+    monkeypatch.setattr(voe_module, "prepare_aniworld_home", lambda: None)
+    monkeypatch.setattr(voe_module, "build_provider_headers", lambda **_kwargs: {})
+    monkeypatch.setattr(
+        upstream_voe,
+        "extract_voe_source_from_html",
+        lambda html: "https://cdn.example/master.m3u8" if "player" in html else None,
+    )
+
+    def _fetch(*, url: str, headers: dict[str, str]):
+        del headers
+        raise ProviderVerificationRequiredError(
+            "challenge", stage="VOE page", status_code=403, host="voe.sx"
+        )
+
+    browser_calls: list[str] = []
+
+    def _browser_html(url: str, *, stage: str) -> str:
+        del stage
+        browser_calls.append(url)
+        return "<html>player</html>"
+
+    monkeypatch.setattr(voe_module, "fetch_provider_page", _fetch)
+    monkeypatch.setattr(browser_challenge, "fetch_challenge_page_html", _browser_html)
+    return voe_module, browser_calls
+
+
+def test_voe_ddos_guard_uses_browser_page_when_enabled(monkeypatch):
+    """With the opt-in flag, VOE reads the HTML the browser received."""
+    voe_module, browser_calls = _challenged_voe_chain(monkeypatch, enabled=True)
+
+    assert (
+        voe_module.resolve_direct_link_from_redirect(
+            redirect_url="https://voe.sx/e/abc", site="s.to"
+        )
+        == "https://cdn.example/master.m3u8"
+    )
+    assert browser_calls == ["https://voe.sx/e/abc"]
+
+
+@pytest.mark.parametrize(
+    ("enabled", "url"),
+    [
+        (False, "https://voe.sx/e/abc"),
+        # The s.to gate only works inside its episode page, never top-level.
+        (True, "https://serienstream.to/r?t=abc"),
+    ],
+)
+def test_voe_challenge_without_browser_names_the_opt_in(monkeypatch, enabled, url):
+    """Disabled flag or catalogue page: classified error, no browser."""
+    from app.core.downloader.errors import ProviderVerificationRequiredError
+
+    monkeypatch.setattr(
+        "app.core.downloader.extractors.voe.CATALOG_SITE_CONFIGS",
+        {"s.to": {"base_url": "https://serienstream.to"}},
+    )
+    voe_module, browser_calls = _challenged_voe_chain(monkeypatch, enabled=enabled)
+
+    with pytest.raises(
+        ProviderVerificationRequiredError, match="BROWSER_CHALLENGE_SOLVING"
+    ):
+        voe_module.resolve_direct_link_from_redirect(redirect_url=url, site="s.to")
+    assert browser_calls == []

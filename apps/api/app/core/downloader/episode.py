@@ -12,6 +12,7 @@ from app.config import (
     PROVIDER_REDIRECT_RETRIES,
     PROVIDER_REDIRECT_TIMEOUT_SECONDS,
 )
+from app.core.downloader import browser_challenge
 from app.core.downloader.extractors import voe as voe_extractor
 from app.core.downloader.errors import (
     LanguageUnavailableError,
@@ -95,9 +96,15 @@ def _get_direct_link_with_retries(
     redirect_url: str,
     extractor: Any,
     site: str,
+    episode_url: Optional[str] = None,
+    language: str = "",
 ) -> str:
     """
     Resolve a provider's final direct media URL, retrying transient VOE failures.
+
+    With ``BROWSER_CHALLENGE_SOLVING`` enabled, a Serienstream redirect is
+    first passed through its verification gate (see ``browser_challenge``);
+    the resolved video-host URL then continues through the usual extractors.
 
     Attempts provider direct-link extraction up to PROVIDER_REDIRECT_RETRIES + 1 times. For provider "voe" on site "s.to" it uses the VOE extractor's direct resolve path and will retry on errors that VOE marks as transient, applying a small backoff between attempts; for other providers it resolves the provider redirect URL and calls the supplied extractor. If VOE extraction fails to produce a direct URL, a VOE fallback resolver is attempted before failing.
 
@@ -110,6 +117,17 @@ def _get_direct_link_with_retries(
     """
     attempts = PROVIDER_REDIRECT_RETRIES + 1
     last_error: Optional[Exception] = None
+
+    if site == "s.to" and episode_url and browser_challenge.is_enabled():
+        redirect_url = browser_challenge.resolve_sto_redirect(
+            redirect_url,
+            episode_url=episode_url,
+            provider_name=provider_name,
+            language=language,
+            headers=voe_extractor.build_provider_headers(
+                provider_name=provider_name, site=site
+            ),
+        )
 
     for attempt in range(1, attempts + 1):
         direct_url = None
@@ -464,6 +482,8 @@ class EpisodeCompat:
                 redirect_url=redirect_url,
                 extractor=host.resolve,
                 site=self.site,
+                episode_url=self.link,
+                language=language,
             )
         except ProviderResolutionError:
             raise

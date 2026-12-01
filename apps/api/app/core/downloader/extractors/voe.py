@@ -11,6 +11,7 @@ from app.config import (
     PROVIDER_CHALLENGE_BACKOFF_SECONDS,
     PROVIDER_REDIRECT_TIMEOUT_SECONDS,
 )
+from app.core.downloader import browser_challenge
 from app.core.downloader.errors import (
     ProviderResolutionError,
     ProviderTransportError,
@@ -190,6 +191,22 @@ def fetch_provider_page(*, url: str, headers: dict[str, str]) -> tuple[str, str]
     return str(response.url), response.text
 
 
+def _can_open_in_browser(url: str) -> bool:
+    """Whether a challenged VOE-chain page may be loaded in the browser.
+
+    Catalogue pages are excluded: Serienstream's redirect gate only works
+    inside its episode page and is handled by ``resolve_sto_redirect``.
+    """
+    if not browser_challenge.is_enabled():
+        return False
+    host = (urlparse(url).hostname or "").lower()
+    catalogue_hosts = {
+        (urlparse(str(cfg.get("base_url") or "")).hostname or "").lower()
+        for cfg in CATALOG_SITE_CONFIGS.values()
+    }
+    return bool(host) and host not in catalogue_hosts
+
+
 def resolve_direct_link_from_redirect(*, redirect_url: str, site: str) -> str:
     """
     Resolve a VOE direct video URL from a catalogue redirect token.
@@ -223,14 +240,20 @@ def resolve_direct_link_from_redirect(*, redirect_url: str, site: str) -> str:
         try:
             final_url, html = fetch_provider_page(url=current_url, headers=headers)
         except ProviderVerificationRequiredError as exc:
-            raise ProviderVerificationRequiredError(
-                "Provider access requires interactive verification; browser "
-                "solving is disabled. Retry later or use a different network path.",
-                stage=exc.stage,
-                status_code=exc.status_code,
-                host=exc.host,
-                retry_after_seconds=PROVIDER_CHALLENGE_BACKOFF_SECONDS,
-            ) from exc
+            if not _can_open_in_browser(current_url):
+                raise ProviderVerificationRequiredError(
+                    "Provider access requires interactive verification. "
+                    + browser_challenge.DISABLED_HINT,
+                    stage=exc.stage,
+                    status_code=exc.status_code,
+                    host=exc.host,
+                    retry_after_seconds=PROVIDER_CHALLENGE_BACKOFF_SECONDS,
+                ) from exc
+            # e.g. VOE's DDoS-Guard: use the page a real browser received.
+            final_url = current_url
+            html = browser_challenge.fetch_challenge_page_html(
+                current_url, stage="VOE page"
+            )
 
         if final_url != current_url:
             visited.add(final_url)
@@ -242,8 +265,8 @@ def resolve_direct_link_from_redirect(*, redirect_url: str, site: str) -> str:
 
         if looks_like_turnstile_page(html):
             raise ProviderVerificationRequiredError(
-                "Provider access requires interactive verification; browser "
-                "solving is disabled. Retry later or use a different network path.",
+                "Provider access requires interactive verification. "
+                + browser_challenge.DISABLED_HINT,
                 stage="VOE page",
                 status_code=200,
                 host=urlparse(final_url).hostname,
