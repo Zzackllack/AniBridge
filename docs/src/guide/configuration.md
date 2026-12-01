@@ -80,7 +80,10 @@ AniBridge-side fix planned in the near term for this class of issue. See [Issue 
 - `PROVIDER_ORDER`: comma-separated providers by priority (e.g., `VOE,Filemoon,Streamtape,...`)
 - Provider requests use verified TLS and bounded redirects. A recognized
   challenge returns an actionable verification-required error; AniBridge does
-  not start Patchright/Chromium automatically.
+  not start Patchright/Chromium unless `BROWSER_CHALLENGE_SOLVING=true` is set
+  (see [Serienstream](../integrations/providers/sto.md#verification-gate)).
+- Streamtape, LoadX and Luluvdo stay accepted in `PROVIDER_ORDER`, but the
+  bundled aniworld (5.1+) no longer ships their extractors, so they are skipped.
 - Languages supported: `German Dub`, `German Sub`, `English Sub`, `English Dub`
 
 ## Catalogue Sites & Title Indices
