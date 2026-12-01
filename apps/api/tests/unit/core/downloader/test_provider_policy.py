@@ -353,3 +353,41 @@ def test_gate_and_ddos_guard_pages_require_verification(html, status_code, monke
 def test_gate_script_and_ddos_guard_proxy_are_not_false_positives(html):
     """Only the challenge documents themselves are classified."""
     assert not provider_policy.looks_like_verification_page(html)
+
+
+def test_credentials_are_dropped_when_a_redirect_changes_host(monkeypatch):
+    """Session cookies for s.to must not reach the video host it redirects to."""
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def _request(url, **kwargs):
+        seen.append((url, dict(kwargs["headers"])))
+        if url.startswith("https://serienstream.to/r"):
+            return FakeResponse(
+                302, url, headers={"Location": "https://voe.sx/e/abc"}
+            )
+        if url == "https://voe.sx/e/abc":
+            return FakeResponse(
+                302, url, headers={"Location": "https://serienstream.to/back"}
+            )
+        return FakeResponse(200, url, text="<html>player</html>")
+
+    monkeypatch.setattr(provider_policy, "_request_pinned_https", _request)
+    provider_policy.fetch_verified_response(
+        "https://serienstream.to/r?t=x",
+        stage="VOE redirect",
+        timeout_seconds=4,
+        headers={
+            "Cookie": "laravel_session=secret",
+            "Authorization": "Bearer t",
+            "User-Agent": "UA",
+        },
+    )
+
+    assert seen[0][1]["Cookie"] == "laravel_session=secret"
+    for url, hop_headers in seen[1:]:
+        assert "Cookie" not in hop_headers, url
+        assert "Authorization" not in hop_headers, url
+        assert hop_headers["User-Agent"] == "UA"
+    # Credentials stay dropped even if the chain returns to the first host.
+    assert seen[-1][0] == "https://serienstream.to/back"
+
