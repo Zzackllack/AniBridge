@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from typing import Any, Mapping
 from urllib.parse import urljoin, urlparse
@@ -26,6 +27,9 @@ def describe_url(url: str) -> str:
     return "<invalid-url>"
 
 
+_DDOS_GUARD_TITLE = re.compile(r"<title>\s*ddos-guard\s*</title>")
+
+
 def looks_like_verification_page(html: str) -> bool:
     """Recognize challenge documents while avoiding script-only false positives."""
     lowered = (html or "").lower()
@@ -34,7 +38,14 @@ def looks_like_verification_page(html: str) -> bool:
         ("cf-turnstile", "verify you are human"),
         ("stream wird vorbereitet", "captcha"),
         ("challenge-platform", "cf-turnstile-response"),
+        # Serienstream's redirect gate: /r?t=... hands its token to the
+        # episode page's player modal instead of redirecting.
+        ("framebridge", "postmessage"),
+        # DDoS-Guard's JavaScript challenge (seen on VOE).
+        ("/.well-known/ddos-guard/", "checking your browser"),
     )
+    if _DDOS_GUARD_TITLE.search(lowered):
+        return True
     return any(first in lowered and second in lowered for first, second in marker_pairs)
 
 
