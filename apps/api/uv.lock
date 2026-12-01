@@ -27,7 +27,7 @@ wheels = [
 
 [[package]]
 name = "anibridge"
-version = "2.5.2"
+version = "2.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -85,7 +85,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.13.0" },
-    { name = "aniworld", specifier = "==5.0.6" },
+    { name = "aniworld", specifier = "==5.7.0" },
     { name = "anyio", specifier = ">=4.10.0" },
     { name = "beautifulsoup4", specifier = ">=4.13.5" },
     { name = "bs4", specifier = ">=0.0.2" },
@@ -138,7 +138,7 @@ requires-dist = [
 
 [[package]]
 name = "aniworld"
-version = "5.0.6"
+version = "5.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
@@ -152,12 +152,11 @@ dependencies = [
     { name = "packaging" },
     { name = "patchright" },
     { name = "python-dotenv" },
-    { name = "rich" },
     { name = "waitress" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7f/2c/bb071805504b691d9752f4278ad186720f059e73ff16b0331c7ea6f4cf69/aniworld-5.0.6.tar.gz", hash = "sha256:fb0f5442f53b2c77dea24dffc974830f2c25fd9cb1e1f3ee10dc0b06793e0415", size = 1592818, upload-time = "2026-09-09T21:48:00.505Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/20/20/200b0be4050a079e6fdc1fa6ea3cce3b3084e7f3f1d99a7036ef61ecdfbb/aniworld-5.7.0.tar.gz", hash = "sha256:7b806f8a35f17f5af8efb35b2523244a09013bb242daa761143429a6d5592630", size = 1722871, upload-time = "2026-11-28T01:18:46.558Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/14/06/daf7bdd813aef7ccb960c01ada3f14c24f539a0a1dc1c95d2563569e3524/aniworld-5.0.6-py3-none-any.whl", hash = "sha256:2826050b650993e6eb6392d56bf738caefeea06f30f8f1363e8bf2161e09ad00", size = 1572070, upload-time = "2026-09-09T21:47:58.687Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/a4/8e4bd59c850a80b41db4bb1eb5856e9f4ca50deea7926d582d6482200c7c/aniworld-5.7.0-py3-none-any.whl", hash = "sha256:14cfe75abc5fc286b1ab357cfb505b8a1e44bf94d4c69490c87c13da4ac16eb6", size = 1607846, upload-time = "2026-11-28T01:18:44.878Z" },
 ]
 
 [[package]]
@@ -777,18 +776,6 @@ wheels = [
 ]
 
 [[package]]
-name = "markdown-it-py"
-version = "4.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "mdurl" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/5b/f5/4ec618ed16cc4f8fb3b701563655a69816155e79e24a17b651541804721d/markdown_it_py-4.0.0.tar.gz", hash = "sha256:cb0a2b4aa34f932c007117b194e945bd74e0ec24133ceb5bac59009cda1cb9f3", size = 73070, upload-time = "2025-08-11T12:57:52.854Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/94/54/e7d793b573f298e1c9013b8c4dade17d481164aa517d1d7148619c2cedbf/markdown_it_py-4.0.0-py3-none-any.whl", hash = "sha256:87327c59b172c5011896038353a81343b6754500a08cd7a4973bb48c6d578147", size = 87321, upload-time = "2025-08-11T12:57:51.923Z" },
-]
-
-[[package]]
 name = "markupsafe"
 version = "3.0.3"
 source = { registry = "https://pypi.org/simple" }
@@ -825,15 +812,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e7/ff/0ffefdcac38932a54d2b5eed4e0ba8a408f215002cd178ad1df0f2806ff8/mccabe-0.7.0.tar.gz", hash = "sha256:348e0240c33b60bbdf4e523192ef919f28cb2c3d7d5c7794f74009290f236325", size = 9658, upload-time = "2022-01-24T01:14:51.113Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/27/1a/1f68f9ba0c207934b35b86a8ca3aad8395a3d6dd7921c0686e23853ff5a9/mccabe-0.7.0-py2.py3-none-any.whl", hash = "sha256:6c2d30ab6be0e4a46919781807b4f0d834ebdd6c6e3dca0bda5a15f863427b6e", size = 7350, upload-time = "2022-01-24T01:14:49.62Z" },
-]
-
-[[package]]
-name = "mdurl"
-version = "0.1.2"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d6/54/cfe61301667036ec958cb99bd3efefba235e65cdeb9c84d24a8293ba1d90/mdurl-0.1.2.tar.gz", hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba", size = 8729, upload-time = "2022-08-14T12:40:10.846Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8", size = 9979, upload-time = "2022-08-14T12:40:09.779Z" },
 ]
 
 [[package]]
@@ -1219,19 +1197,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/5f/a4/98b9c7c6428a668bf7e42ebb7c79d576a1c3c1e3ae2d47e674b468388871/requests-2.33.1.tar.gz", hash = "sha256:18817f8c57c6263968bc123d237e3b8b08ac046f5456bd1e307ee8f4250d3517", size = 134120, upload-time = "2026-03-30T16:09:15.531Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d7/8e/7540e8a2036f79a125c1d2ebadf69ed7901608859186c856fa0388ef4197/requests-2.33.1-py3-none-any.whl", hash = "sha256:4e6d1ef462f3626a1f0a0a9c42dd93c63bad33f9f1c1937509b8c5c8718ab56a", size = 64947, upload-time = "2026-03-30T16:09:13.83Z" },
-]
-
-[[package]]
-name = "rich"
-version = "14.3.3"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "markdown-it-py" },
-    { name = "pygments" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b3/c6/f3b320c27991c46f43ee9d856302c70dc2d0fb2dba4842ff739d5f46b393/rich-14.3.3.tar.gz", hash = "sha256:b8daa0b9e4eef54dd8cf7c86c03713f53241884e814f4e2f5fb342fe520f639b", size = 230582, upload-time = "2026-02-19T17:23:12.474Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/14/25/b208c5683343959b670dc001595f2f3737e051da617f66c31f7c4fa93abc/rich-14.3.3-py3-none-any.whl", hash = "sha256:793431c1f8619afa7d3b52b2cdec859562b950ea0d4b6b505397612db8d5362d", size = 310458, upload-time = "2026-02-19T17:23:13.732Z" },
 ]
 
 [[package]]

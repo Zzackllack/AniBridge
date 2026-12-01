@@ -451,6 +451,12 @@ class EpisodeCompat:
                 f"The video host '{provider_name}' is not implemented.",
                 stage="video host selection",
             )
+        if not host.is_available():
+            raise ProviderUnavailableError(
+                f"The video host '{provider_name}' is not supported by the "
+                "installed aniworld package.",
+                stage="video host selection",
+            )
 
         try:
             return _get_direct_link_with_retries(
