@@ -17,6 +17,8 @@ from .errors import (
 )
 
 _MAX_HTTP_REDIRECTS = 8
+# Never forwarded once a redirect leaves the host the caller asked for.
+_CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
 
 
 def describe_url(url: str) -> str:
@@ -234,6 +236,8 @@ def fetch_verified_response(
     """Fetch a URL with verified TLS and a bounded, SSRF-safe redirect chain."""
     current_url = url
     expected_origin = allowed_origin.rstrip("/") if allowed_origin else None
+    origin_host = (urlparse(url).hostname or "").lower()
+    hop_headers = dict(headers or {})
 
     for _redirect_number in range(_MAX_HTTP_REDIRECTS + 1):
         if expected_origin and describe_url(current_url) != expected_origin:
@@ -243,13 +247,21 @@ def fetch_verified_response(
                 host=urlparse(current_url).hostname,
             )
         host, port, address = _validate_request_url(current_url, stage=stage)
+        if host.lower() != origin_host:
+            # Cookies and credentials belong to the requested host only; drop
+            # them for good once a redirect crosses to another host.
+            hop_headers = {
+                name: value
+                for name, value in hop_headers.items()
+                if name.lower() not in _CREDENTIAL_HEADERS
+            }
         try:
             response = _request_pinned_https(
                 current_url,
                 address=address,
                 hostname=host,
                 port=port,
-                headers=headers or {},
+                headers=hop_headers,
                 timeout_seconds=timeout_seconds,
             )
         except requests.RequestException as exc:
