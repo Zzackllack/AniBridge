@@ -13,9 +13,10 @@ import time
 from pathlib import Path
 
 from catalog_core.providers.transport import Fetch
+from mapping_replay import metrics, resources
+
 from catalog_worker.canonical import Enricher
 from catalog_worker.state import State
-from mapping_replay import metrics, resources
 
 
 async def replay(args: argparse.Namespace) -> dict:
@@ -83,8 +84,12 @@ async def replay(args: argparse.Namespace) -> dict:
                     )
                     continue
                 row = state.db.execute(
-                    "SELECT * FROM mapping_input WHERE title_id=?", (tid,)
+                    "SELECT next_due FROM mapping_input WHERE title_id=?", (tid,)
                 ).fetchone()
+                if row is None:
+                    raise ValueError(
+                        f"{provider} recording does not match ledger: missing mapping input"
+                    )
                 now = max(int(time.time()), row["next_due"])
                 requests = []
 

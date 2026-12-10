@@ -10,11 +10,12 @@ from types import SimpleNamespace
 
 import pytest
 from catalog_core.providers.transport import AdmissionDeferred, Fetch
+from test_canonical import NOW, ready
+
 from catalog_worker.canonical import Enricher
 from catalog_worker.config import load
 from catalog_worker.events import Events
 from catalog_worker.state import State
-from test_canonical import NOW, ready
 
 
 @pytest.mark.parametrize("rate", [4, 30, 60, 90, 120])
@@ -196,6 +197,42 @@ def test_probe_stops_escalation_on_throttling_and_preserves_copied_work(
     assert steps[0]["requests"] == 1 and steps[0]["statuses"] == {"429": 1}
     for provider in ("aniworld.to", "s.to"):
         assert not any(steps[0]["after"][provider]["preservation"].values())
+
+
+@pytest.mark.parametrize(
+    ("second_latency", "stop_reason"),
+    [(3, "latency_increase"), (None, "bounded_window")],
+)
+def test_probe_report_preserves_metadata_with_increased_or_missing_latency(
+    tmp_path, monkeypatch, rate_probe, second_latency, stop_reason
+):
+    baseline = tmp_path / "baseline"
+    candidate = tmp_path / "candidate"
+    for root in (baseline, candidate):
+        root.mkdir()
+        (root / "COPY_ONLY").touch()
+    State(baseline / "aniworld.to.sqlite", "aniworld.to").close()
+
+    async def step(_args, _probe, rate):
+        return {
+            "network_p95_s": {30: 1, 60: second_latency, 90: 1}[rate],
+            "stop_reason": "bounded_window",
+        }
+
+    monkeypatch.setattr(rate_probe, "step", step)
+    args = SimpleNamespace(
+        baseline=baseline,
+        candidate=candidate,
+        providers=["aniworld.to"],
+        rates=[30, 60, 90],
+        output=candidate / "result.json",
+    )
+    asyncio.run(rate_probe.run(args))
+    report = json.loads(args.output.read_text())
+    assert set(report) == {"evidence", "providers", "steps"}
+    assert report["providers"] == ["aniworld.to"]
+    assert report["steps"][1]["stop_reason"] == stop_reason
+    assert len(report["steps"]) == (2 if second_latency is not None else 3)
 
 
 def test_eligibility_includes_episode_replay_and_does_not_guess_its_age(

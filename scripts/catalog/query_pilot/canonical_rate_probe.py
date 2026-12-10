@@ -320,6 +320,18 @@ async def run(args):
         for rate in args.rates:
             result = await step(args, probe, rate)
             results.append(result)
+            # Stop escalation on a marked latency increase as well as errors.
+            first = results[0]["network_p95_s"]
+            current = result["network_p95_s"]
+            latency_increased = (
+                not probe.stop
+                and len(results) > 1
+                and first is not None
+                and current is not None
+                and current > max(2, first * 2)
+            )
+            if latency_increased:
+                result["stop_reason"] = "latency_increase"
             args.output.write_text(
                 json.dumps(
                     {
@@ -331,17 +343,7 @@ async def run(args):
                 )
                 + "\n"
             )
-            if probe.stop:
-                break
-            # Stop escalation on a marked latency increase as well as errors.
-            first = results[0]["network_p95_s"]
-            if (
-                len(results) > 1
-                and first
-                and result["network_p95_s"] > max(2, first * 2)
-            ):
-                result["stop_reason"] = "latency_increase"
-                args.output.write_text(json.dumps({"steps": results}, indent=2) + "\n")
+            if probe.stop or latency_increased:
                 break
     finally:
         await probe.close()
