@@ -92,6 +92,18 @@ def test_login_tamper_expiry_restart_rotation_logout_and_cookie_flags(monkeypatc
         assert client.get("/api/v2/app/version").status_code == 403
 
 
+def test_legacy_root_sid_does_not_shadow_signed_api_sid():
+    with TestClient(application()) as client:
+        login = client.post(
+            "/api/v2/auth/login", data={"username": "operator", "password": PASSWORD}
+        )
+        assert login.status_code == 200
+        signed = login.cookies["SID"]
+        client.cookies.set("SID", "anibridge", path="/")
+        client.cookies.set("SID", signed, path="/api/v2")
+        assert client.get("/api/v2/app/version").status_code == 200
+
+
 @pytest.mark.parametrize(
     "changed", [{"username": "new-operator"}, {"secret": SECRET + "rotated"}]
 )

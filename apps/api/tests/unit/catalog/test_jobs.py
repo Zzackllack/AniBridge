@@ -457,6 +457,77 @@ def test_runner_marks_progress_complete_only_after_durable_finish(tmp_path):
     asyncio.run(scenario())
 
 
+def test_runner_waits_for_cancelled_attempt_cleanup_before_resume(tmp_path):
+    import asyncio
+    from app.catalog.child_budget import ChildBudget
+    from app.catalog.runner import Outcome, Runner
+
+    jobs = setup_jobs(tmp_path)
+    job = jobs.admit(grab(tmp_path), NOW)[0]
+    cleanup = asyncio.Event()
+    starts = []
+
+    async def execute(payload, progress):
+        starts.append(payload["generation"])
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await cleanup.wait()
+            return Outcome("challenge")
+
+    async def scenario():
+        budget = ChildBudget()
+        runner = Runner(jobs, execute, clock=lambda: NOW, children=budget)
+        await runner.tick()
+        await asyncio.sleep(0)
+        assert jobs.action(job, "pause", NOW + 1)["status"] == "paused"
+        assert jobs.action(job, "resume", NOW + 2)["status"] == "queued"
+
+        await runner.tick()
+        assert jobs.get(job)["attempts"] == 1
+        assert len(starts) == 1
+        assert len(budget.active) == 1
+        # Another tick must not re-cancel the task while cleanup is awaiting.
+        await runner.tick()
+        assert not runner.running[job][1].done()
+
+        cleanup.set()
+        await asyncio.sleep(0)
+        await runner.tick()
+        assert jobs.get(job)["attempts"] == 2
+        assert len(starts) == 2 and starts[1] > starts[0]
+        await runner.close()
+        assert not budget.active
+
+    asyncio.run(scenario())
+
+
+def test_runner_records_missing_completed_output_without_stopping(tmp_path):
+    import asyncio
+    from app.catalog.child_budget import ChildBudget
+    from app.catalog.runner import Outcome, Runner
+
+    jobs = setup_jobs(tmp_path)
+    job = jobs.admit(legacy_magnet("f", "missing"), NOW)[0]
+
+    async def execute(payload, progress):
+        output = jobs.download_dir / "vanished.mkv"
+        output.write_bytes(b"temporary")
+        output.unlink()
+        return Outcome("ok", output)
+
+    async def scenario():
+        runner = Runner(jobs, execute, clock=lambda: NOW, children=ChildBudget())
+        await runner.tick()
+        await asyncio.sleep(0)
+        await runner.tick()
+        assert jobs.get(job)["status"] == "failed"
+        assert not runner.running
+        await runner.close()
+
+    asyncio.run(scenario())
+
+
 class RecordingProgressLog:
     """Runner-facing double: keeps terminal rendering out of scheduler tests."""
 

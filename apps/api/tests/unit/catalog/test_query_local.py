@@ -200,6 +200,44 @@ def test_recent_mode_variant_pagination(tmp_path):
     asyncio.run(run())
 
 
+def test_provider_window_can_project_all_10100_recent_rows(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.catalog import query_local
+
+    client, search, _, _ = setup(tmp_path)
+    parsed = query_local.query.parse({"t": "search", "limit": "100", "offset": "10000"})
+    # ProviderSearch requests this top-of-catalog window for global merging.
+    parsed = query_local.replace(parsed, offset=0, limit=10100)
+    limits = []
+
+    async def fake_call(function, *args, **kwargs):
+        if function is query_local.materialize:
+            return {"provider": "aniworld.to"}
+        limits.append(args[1].limit)
+        return [], 0, {}
+
+    monkeypatch.setattr(query_local, "call", fake_call)
+
+    async def run():
+        rows, total, _ = await search.project(
+            [SimpleNamespace(total=12000)],
+            parsed,
+            [],
+            now=NOW,
+            modes=("download",),
+            languages=None,
+            anime_category=5070,
+            movie_category=2000,
+        )
+        assert limits == [10100]
+        assert rows == []
+        assert total == 12000
+        await client.close()
+
+    asyncio.run(run())
+
+
 def test_production_torznab_route_and_explicit_outage(tmp_path):
     from types import SimpleNamespace
     from fastapi import FastAPI

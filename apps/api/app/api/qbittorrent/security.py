@@ -137,6 +137,10 @@ class QbitAuthMiddleware:
             and self.auth.enabled
             and (path == "/api/v2" or path.startswith("/api/v2/"))
         ):
+            # Compatibility mode used a root-scoped unsigned SID=anibridge.
+            # Browsers can send it beside the newer API-scoped signed cookie;
+            # Starlette's cookie parser keeps only one duplicate SID.
+            scope = _without_legacy_sid(scope)
             # Mounted apps retain the complete path. Scope cookies per request
             # so concurrent mounts cannot alter a shared middleware's path.
             sessions = SessionMiddleware(
@@ -194,6 +198,22 @@ class QbitAuthMiddleware:
             await self.app(scope, receive, private_send)
             return
         await response(scope, receive, send)
+
+
+def _without_legacy_sid(scope: Scope) -> Scope:
+    headers = []
+    for name, value in scope["headers"]:
+        if name.lower() != b"cookie":
+            headers.append((name, value))
+            continue
+        cookies = [
+            part.strip()
+            for part in value.split(b";")
+            if part.strip() != b"SID=anibridge"
+        ]
+        if cookies:
+            headers.append((name, b"; ".join(cookies)))
+    return {**scope, "headers": headers}
 
 
 def install(app: FastAPI, auth: QbitAuth) -> None:

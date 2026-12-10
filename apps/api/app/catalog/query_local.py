@@ -415,7 +415,13 @@ class Search:
             filename = Path(temporary) / "rows.sqlite"
             metadata = await call(materialize, filename, batches)
             local_query = (
-                replace(parsed, offset=0, limit=10000) if parsed.recent else parsed
+                replace(
+                    parsed,
+                    offset=0,
+                    limit=parsed.limit + parsed.offset % len(modes),
+                )
+                if parsed.recent
+                else parsed
             )
             local_languages = dict(languages or {})
             if self.provider == "filmo.to":

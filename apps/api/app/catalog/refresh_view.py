@@ -21,8 +21,9 @@ def attach(private, catalog, alias: str) -> str:
     if isinstance(catalog, ObservationCatalog):
         return catalog.alias
     filename = catalog.execute("PRAGMA database_list").fetchone()[2]
-    # Transfer the handle: never add a second provider file for this reader.
-    catalog.close()
+    # Attach a read-only snapshot without taking ownership of the caller's
+    # handle. Management transactions still need that connection after view
+    # construction (including their bounded progress-handler cleanup).
     private.execute(
         f"ATTACH DATABASE ? AS {alias}",
         (Path(filename).as_uri() + "?mode=ro&immutable=1",),

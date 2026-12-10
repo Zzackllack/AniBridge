@@ -166,7 +166,9 @@ def require_auth(params: Mapping[str, str], *, scope: str | None = None) -> None
             if int(time.time()) > exp:
                 raise HTTPException(status_code=401, detail="token expired")
         expected = sign_params(payload, secret)
-        if not hmac.compare_digest(sig, expected):
+        if not hmac.compare_digest(
+            sig.encode("utf-8", "surrogatepass"), expected.encode("ascii")
+        ):
             logger.warning("STRM proxy signature mismatch.")
             raise HTTPException(status_code=401, detail="invalid signature")
         return

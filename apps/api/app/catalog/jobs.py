@@ -482,12 +482,19 @@ class Jobs:
                 )
         return self.get(job_id, include_hashes=include_hashes)
 
-    def claim(self, now: int) -> dict | None:
+    def claim(self, now: int, exclude: tuple[str, ...] = ()) -> dict | None:
         with closing(self.db()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            excluded = ""
+            values: tuple = (now,)
+            if exclude:
+                excluded = " AND j.id NOT IN (" + ",".join("?" for _ in exclude) + ")"
+                values += exclude
             row = db.execute(
-                "SELECT j.id,j.source_site,d.* FROM job j JOIN durable_request d ON j.id=d.job_id WHERE (j.status='queued' OR (j.status='retry_wait' AND d.next_retry_at<=?)) ORDER BY j.created_at,j.id LIMIT 1",
-                (now,),
+                "SELECT j.id,j.source_site,d.* FROM job j JOIN durable_request d ON j.id=d.job_id WHERE (j.status='queued' OR (j.status='retry_wait' AND d.next_retry_at<=?))"
+                + excluded
+                + " ORDER BY j.created_at,j.id LIMIT 1",
+                values,
             ).fetchone()
             if row is None:
                 return None

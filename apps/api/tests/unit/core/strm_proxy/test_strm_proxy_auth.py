@@ -49,6 +49,22 @@ def test_token_auth_invalid(monkeypatch):
         auth.require_auth(params)
 
 
+def test_token_auth_rejects_non_ascii_signature_as_unauthorized(monkeypatch):
+    auth = _load_auth(monkeypatch, mode="token", secret="secret")
+    params = {
+        "site": "aniworld.to",
+        "slug": "show",
+        "s": "1",
+        "e": "2",
+        "lang": "de",
+        "sig": "nicht-ascii-ä",
+    }
+
+    with pytest.raises(HTTPException) as error:
+        auth.require_auth(params)
+    assert error.value.status_code == 401
+
+
 def test_apikey_auth_valid(monkeypatch):
     auth = _load_auth(monkeypatch, mode="apikey", secret="key123")
     auth.require_auth({"apikey": "key123"})

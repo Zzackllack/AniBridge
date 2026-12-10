@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from loguru import logger
+from catalog_core.json_codec import ContractError
 
 from .async_database import call as database_call
 from .child_budget import CONSUMER_CHILDREN, ChildBudget, Lease
@@ -57,7 +58,10 @@ class Runner:
             if current["generation"] != claim["generation"] or current[
                 "status"
             ] not in ("resolving", "downloading"):
-                task.cancel()
+                # Executors may be awaiting child reaping in their cancellation
+                # handler. Repeated cancel() calls would interrupt that cleanup.
+                if not task.cancelling():
+                    task.cancel()
             if task.done():
                 lease.close()
                 try:
@@ -74,15 +78,35 @@ class Runner:
                     result = Outcome("extraction_error")
                 settled = False
                 if result:
-                    settled = await database_call(
-                        self.jobs.finish,
-                        job_id,
-                        claim["generation"],
-                        result.code,
-                        now,
-                        result.output,
-                        result.evidence,
-                    )
+                    try:
+                        settled = await database_call(
+                            self.jobs.finish,
+                            job_id,
+                            claim["generation"],
+                            result.code,
+                            now,
+                            result.output,
+                            result.evidence,
+                        )
+                    except ContractError:
+                        if result.code != "ok":
+                            raise
+                        # The executor may have published an output that was
+                        # moved or removed before the durable completion check.
+                        # Record a normal failed attempt so one bad result does
+                        # not terminate the scheduler loop.
+                        logger.warning(
+                            "Catalog output disappeared before completion: job_id={}",
+                            job_id,
+                        )
+                        result = Outcome("extraction_error")
+                        settled = await database_call(
+                            self.jobs.finish,
+                            job_id,
+                            claim["generation"],
+                            result.code,
+                            now,
+                        )
                     if settled:
                         log_outcome = (
                             logger.info if result.code == "ok" else logger.warning
@@ -112,7 +136,7 @@ class Runner:
             if lease is None:
                 break
             try:
-                claim = await database_call(self.jobs.claim, now)
+                claim = await database_call(self.jobs.claim, now, tuple(self.running))
             except BaseException:
                 lease.close()
                 raise
@@ -180,7 +204,8 @@ class Runner:
         self.stopping = True
         tasks = [task for _, task, _ in self.running.values()]
         for task in tasks:
-            task.cancel()
+            if not task.cancelling():
+                task.cancel()
         if tasks:
             await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 5)
         for _, _, lease in self.running.values():

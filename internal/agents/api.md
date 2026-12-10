@@ -33,7 +33,9 @@ provider into an outage of every provider.
 
 ## qBittorrent Shim (`/api/v2/*`)
 
-- Auth: `/auth/login`, `/auth/logout` set `SID` cookie `anibridge`.
+- `/auth/login` issues a signed `SID` scoped to the mounted `/api/v2` path
+  when credentials are configured. Signed mode ignores a leftover root-scoped
+  `SID=anibridge` from compatibility mode.
 - Categories: `/torrents/categories` returns configured categories (default `AniBridge`).
 - Torrents: `/torrents/add`, `/torrents/delete`, `/torrents/info` mimic qBittorrent responses.
 - Sync: `/sync/maindata` exposes job states for Sonarr integration.
