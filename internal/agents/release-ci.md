@@ -54,18 +54,17 @@ For Pull Request preview links in Cloudflare's native PR status comment, use
 
 - `tests.yml`: runs independent frozen API/core/worker projects and installed
   core/worker wheel smoke checks, with an unconditional `Tests / Required Gate`
-  for PRs into main/v3. It uploads API failure output for pull request feedback
+  for PRs into main/v3. It uploads API failure output to the workflow run
   and ignores `v*` release-tag pushes.
 - `pr-test-feedback.yml`: posts or updates tool-specific pull request comments
-  when `tests.yml` or `pylint-quality.yml` fails, includes captured output in a
-  collapsed Markdown details block, and removes each comment once its check
-  passes.
+  when `tests.yml` or `pylint-quality.yml` fails, links to the workflow run for
+  logs and failure artifacts, and removes each comment once its check passes.
 - `codeowners-review.yml`: blocks malformed `CODEOWNERS` rules and invalid or
   unresolved owner references. It separately posts an informational notice for
   external contributors who are not listed as recurring code owners; fallback
   ownership alone is not treated as a failure.
 - `pylint-quality.yml`: enforces the pylint score gate on branch pushes and pull
-  requests, captures failure output for PR feedback, and ignores `v*`
+  requests, uploads failure output to the workflow run, and ignores `v*`
   release-tag pushes.
 - `format-and-run.yml`: runs check-only API Ruff lint/format validation with
   read-only permissions. It never commits, rebases or pushes a reviewed branch.

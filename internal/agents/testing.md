@@ -24,6 +24,8 @@ Inspect skips/xfails. Mac success does not execute Linux-only resource checks.
   query caches, corrections, durable batches, progress and import handoff.
 - API `tests/integration/test_real_aniworld_package.py`: installed upstream package
   contracts in subprocesses; do not replace them with import stubs.
+- `scripts/catalog/query_pilot/acceptance`: offline generated-input and
+  acceptance-runner regressions collected by the default API pytest run.
 - Core `tests`: identity/magnet/schema/reader/transport and process supervision.
 - Worker `tests`: collection/reconciliation, canonical evidence/retries,
   publication/leases/last-good, migrations/backup/rollback and query serving.
