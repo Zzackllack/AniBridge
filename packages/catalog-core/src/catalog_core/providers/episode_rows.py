@@ -8,6 +8,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
 
+from catalog_core.identity import path as normalize_path
 from catalog_core.json_codec import require
 
 from .sto_languages import FLAGS
@@ -43,11 +44,11 @@ class Rows(HTMLParser):
                     r"window.location='([^']+)'", attrs.get("onclick") or ""
                 )
                 if click and self.pattern.fullmatch(click[1]):
-                    self.row["paths"].add(click[1])
+                    self.row["paths"].add(normalize_path(click[1]))
         if self.row is None:
             return
         if tag == "a" and self.pattern.fullmatch(attrs.get("href") or ""):
-            self.row["paths"].add(attrs["href"])
+            self.row["paths"].add(normalize_path(attrs["href"]))
         if tag in ("strong", "span") and (
             self.provider == "aniworld.to"
             or {"episode-title-ger", "episode-title-eng"} & set(classes)

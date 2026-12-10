@@ -128,10 +128,12 @@ def test_attached_reader_never_receives_a_hint_for_a_release_view(tmp_path):
     assert all(row["provider"] == "aniworld.to" for row in selected)
 
 
-def build_schema3(directory):
+def build_schema3(directory, language="ita"):
     """One compact schema-3 movie without a signed envelope (view-path fixture)."""
     from catalog_core import identity
     from catalog_core.compact import Writer
+    from catalog_core.json_codec import dumps
+    from catalog_core.providers.filmo import offer_metadata
 
     directory.mkdir()
     path = directory / "catalog.sqlite"
@@ -175,11 +177,13 @@ def build_schema3(directory):
         writer.insert(
             "release",
             (
-                identity.release_id("filmo.to", entity_id, "de-dub"),
+                identity.variant_release_id("filmo.to", entity_id, "1:ita"),
                 entity_id,
-                "de-dub",
+                language,
                 1800000000,
                 1800000000,
+                "1:ita",
+                dumps(offer_metadata("1", "VOE", "Italian", [])).decode(),
             ),
         )
         writer.insert(
@@ -215,3 +219,15 @@ def test_attached_schema3_view_path_needs_no_release_index_hint(tmp_path):
     assert total == 1
     assert selected[0]["provider"] == "filmo.to"
     assert selected[0]["kind"] == "movie"
+
+
+def test_legacy_language_selection_filters_schema3_filmo_codes(tmp_path):
+    path, metadata = build_schema3(tmp_path / "catalog", language="ita")
+    attached = Attached(path)
+    selected, total, _ = query.query(
+        Store(attached, metadata, provider="filmo.to"),
+        query.parse({"t": "search"}),
+        now=1800000000,
+        languages={"filmo.to": set(query.LANGUAGES)},
+    )
+    assert selected == [] and total == 0

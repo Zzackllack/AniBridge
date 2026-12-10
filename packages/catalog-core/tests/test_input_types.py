@@ -125,3 +125,9 @@ def test_malformed_grab_type_rejects_before_http_admission(value, field):
     )
     with pytest.raises(ContractError):
         magnet.decode(encoded)
+
+
+@pytest.mark.parametrize("value", INVALID_VALUES)
+def test_non_object_grab_payload_is_a_contract_error(value):
+    with pytest.raises(ContractError):
+        magnet.validate(value)

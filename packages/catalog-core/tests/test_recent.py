@@ -101,3 +101,30 @@ def test_observed_gersub_recent_label_does_not_guess_audio():
     window = parse(body, "s.to", "https://serienstream.to")
     assert window.unknown_languages == 0
     assert window.entries[0].language == "de-sub"
+
+
+def test_valueless_class_attribute_is_treated_as_missing():
+    with pytest.raises(ValueError, match="episode outside recent row"):
+        parse(
+            body(f'<div class><a href="{EP}"><strong>Example</strong></a></div>'),
+            "aniworld.to",
+            "https://aniworld.to",
+        )
+
+
+def test_valueless_href_and_src_attributes_are_treated_as_missing():
+    window = parse(
+        body('<div class="row"><a href><strong>Example</strong></a><img src></div>'),
+        "aniworld.to",
+        "https://aniworld.to",
+    )
+    assert window.entries == ()
+
+    window = parse(
+        body(
+            f'<div class="row"><a href="{EP}"><strong>Example</strong></a><img src></div>'
+        ),
+        "aniworld.to",
+        "https://aniworld.to",
+    )
+    assert window.entries[0].language is None

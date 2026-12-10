@@ -327,9 +327,9 @@ class Client:
                 result = Response.model_validate(loads(bytes(body), MAX_RESPONSE))
                 result.check_request(request, self.source_id)
                 scope = self.scope(request.provider)
-                if result.revision < self.revision_floor(request.provider):
-                    raise ValueError("response revision regressed")
                 try:
+                    if result.revision < self.revision_floor(request.provider):
+                        raise ValueError("response revision regressed")
                     self.cache.accept(scope, result.revision)
                 except sqlite3.Error as exc:
                     raise Unavailable("revision_state_unavailable") from exc
@@ -351,6 +351,8 @@ class Client:
                 error = "timeout"
             elif isinstance(exc, httpx.HTTPError):
                 error = "transport"
+            elif isinstance(exc, Unavailable):
+                error = str(exc)
             # Empty results are useful only on a successful current fetch. Do
             # not mask an outage with a previously cached negative response.
             eligible = error in {"transport", "timeout", "http_503", "http_429"}

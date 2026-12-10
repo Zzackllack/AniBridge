@@ -271,7 +271,7 @@ def _query(
             )
             if not allowed and provider != "filmo.to":
                 continue
-            if allowed and allowed != set(LANGUAGES):
+            if allowed and (provider == "filmo.to" or allowed != set(LANGUAGES)):
                 placeholders = ",".join("?" for _ in allowed)
                 if provider == "filmo.to" and "mul" not in allowed:
                     # Multi-audio offers use one compact release.language value.

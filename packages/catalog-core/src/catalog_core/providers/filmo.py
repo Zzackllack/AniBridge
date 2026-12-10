@@ -448,12 +448,16 @@ class FilmoParser(HTMLParser):
             self.closed.add(tag)
         for index in range(len(self.open_elements) - 1, -1, -1):
             if self.open_elements[index][0] == tag:
+                closed_depth = len(self.open_elements) - index
                 require(
                     not any(scoped for _, scoped in self.open_elements[index + 1 :]),
                     "incomplete Filmo HTML",
                 )
                 del self.open_elements[index:]
                 break
+        else:
+            # A stray end tag must not prematurely close a card, row or chip.
+            return
         if tag == "h1" and self.heading_depth:
             self.heading_depth -= 1
             title = _valid_label("".join(self.heading_text))
@@ -472,10 +476,10 @@ class FilmoParser(HTMLParser):
                 require(len(self.links) <= 100000, "Filmo listing overflow")
             self.anchor = None
             self.anchor_is_card = False
-        if self.card_depth and tag not in VOID_TAGS:
-            self.card_depth -= 1
-        if self.row_lang_text is not None and tag not in VOID_TAGS:
-            self.row_lang_depth -= 1
+        if self.card_depth:
+            self.card_depth = max(0, self.card_depth - closed_depth)
+        if self.row_lang_text is not None:
+            self.row_lang_depth = max(0, self.row_lang_depth - closed_depth)
             if self.row_lang_depth == 0:
                 self.row_language = _valid_label("".join(self.row_lang_text), 128)
                 require(bool(self.row_language), "missing Filmo offer language")
@@ -491,8 +495,8 @@ class FilmoParser(HTMLParser):
                 )
                 self.chip["labels"] = "\n".join(filter(None, (labels, label)))
             self.tag_depth = 0
-        if self.chip_depth and tag not in VOID_TAGS:
-            self.chip_depth -= 1
+        if self.chip_depth:
+            self.chip_depth = max(0, self.chip_depth - closed_depth)
             if self.chip_depth == 0 and self.chip is not None:
                 labels = self.chip.get("labels", "").splitlines()
                 offer = offer_metadata(
@@ -511,8 +515,8 @@ class FilmoParser(HTMLParser):
                     self.offers.append(offer)
                 require(len(self.offers) <= 10000, "Filmo offers overflow")
                 self.chip = None
-        if self.row_depth and tag not in VOID_TAGS:
-            self.row_depth -= 1
+        if self.row_depth:
+            self.row_depth = max(0, self.row_depth - closed_depth)
         if tag == "dt" and self.release_label is not None:
             self.release_label = _text("".join(self.release_label_text)).casefold()
             if self.release_label not in DATE_LABELS:

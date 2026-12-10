@@ -41,11 +41,13 @@ def test_cancellation_kills_and_reaps_child(monkeypatch):
 def test_child_environment_drops_parent_secrets_and_keeps_runtime_config(monkeypatch):
     monkeypatch.setenv("PATH", "/usr/bin")
     monkeypatch.setenv("ANIWORLD_INSTALL_FOLDER", "/tmp/aniworld")
+    monkeypatch.setenv("ANIWORLD_PROVIDER_TOKEN", "do-not-forward")
     monkeypatch.setenv("ANIBRIDGE_GITHUB_TOKEN", "do-not-forward")
     monkeypatch.setenv("CATALOG_API_TOKEN", "do-not-forward")
     env = supervisor.child_environment(ANIBRIDGE_SUPERVISOR_PID="123")
     assert env["PATH"] == "/usr/bin"
     assert env["ANIWORLD_INSTALL_FOLDER"] == "/tmp/aniworld"
+    assert "ANIWORLD_PROVIDER_TOKEN" not in env
     assert env["ANIBRIDGE_SUPERVISOR_PID"] == "123"
     assert "ANIBRIDGE_GITHUB_TOKEN" not in env
     assert "CATALOG_API_TOKEN" not in env

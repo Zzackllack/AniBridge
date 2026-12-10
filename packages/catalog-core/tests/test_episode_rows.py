@@ -142,6 +142,17 @@ def test_nested_anchors_are_rejected_instead_of_dropping_the_outer_link():
         ani_parse(body, "detail", "/anime/stream/example")
 
 
+def test_episode_row_paths_are_canonicalized_before_parent_comparison():
+    from catalog_core.providers.episode_rows import parse_rows
+    from catalog_core.providers.sto import EPISODE
+
+    raw = "/serie/%65xample/staffel-1/episode-9"
+    canonical = "/serie/example/staffel-1/episode-9"
+    body = row_body(raw)
+    rows = parse_rows(body, "s.to", EPISODE, "/serie/example/staffel-1")
+    assert [row.path for row in rows] == [canonical]
+
+
 def alias_anchor(count):
     alternatives = ",".join(f"Alias {index}" for index in range(count))
     return (

@@ -40,17 +40,13 @@ CHILD_ENV_KEYS = frozenset(
         "DYLD_FALLBACK_LIBRARY_PATH",
         "SYSTEMROOT",
         "WINDIR",
+        "ANIWORLD_INSTALL_FOLDER",
     }
 )
-CHILD_ENV_PREFIXES = ("ANIWORLD_",)
 
 
 def child_environment(**overrides: str) -> dict[str, str]:
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key in CHILD_ENV_KEYS or key.startswith(CHILD_ENV_PREFIXES)
-    }
+    env = {key: value for key, value in os.environ.items() if key in CHILD_ENV_KEYS}
     env.update(overrides)
     return env
 

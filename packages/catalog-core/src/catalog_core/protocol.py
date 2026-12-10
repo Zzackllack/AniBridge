@@ -10,6 +10,7 @@ from catalog_core.json_codec import dumps
 from catalog_core.query import parse
 
 MAX_RESPONSE = 2 * 1024**2
+TITLE_ALIAS_LIMIT = 32
 PARAMS = {
     "t",
     "q",
@@ -166,7 +167,7 @@ class Title(Model):
     path: str = Field(max_length=1024)
     observed_at: int = Field(ge=0)
     detail_status: Literal["pending", "partial", "complete", "stale"]
-    aliases: list[str] = Field(default_factory=list, max_length=32)
+    aliases: list[str] = Field(default_factory=list, max_length=TITLE_ALIAS_LIMIT)
     mappings: list[TitleMap] = Field(default_factory=list, max_length=4)
 
     @model_serializer(mode="wrap")

@@ -1,10 +1,13 @@
 """Private cache migrations and revision floors stay crash- and churn-safe."""
 
+import asyncio
 import sqlite3
 
+import httpx
 import pytest
 
 from catalog_core import query_client
+from catalog_core.protocol import Request, Response, request_digest
 from catalog_core.query_client import Cache
 
 
@@ -101,3 +104,42 @@ def test_existing_revision_floors_survive_the_used_column_migration(tmp_path):
     assert cache.floor("scope") == 43
     with pytest.raises(ValueError, match="regressed"):
         cache.accept("scope", 42)
+
+
+def test_revision_floor_sqlite_failure_becomes_unavailable(tmp_path, monkeypatch):
+    cache = Cache(tmp_path / "cache.sqlite")
+    request = Request(operation="titles", params={"t": "search", "q": "Example"})
+    response = Response(
+        query_digest=request_digest(request),
+        source_id="source",
+        provider=request.provider,
+        revision=1,
+        snapshot_digest="0" * 64,
+        listing_checked_at=1,
+        total=0,
+        offset=0,
+        mapping="unresolved",
+        rows=[],
+    )
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, json=response.model_dump())
+    )
+
+    def fail(_scope):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(cache, "floor", fail)
+
+    async def fetch():
+        client = query_client.Client(
+            "https://catalog.example", "source", "token", cache, transport=transport
+        )
+        try:
+            with pytest.raises(
+                query_client.Unavailable, match="revision_state_unavailable"
+            ):
+                await client.fetch(request)
+        finally:
+            await client.close()
+
+    asyncio.run(fetch())

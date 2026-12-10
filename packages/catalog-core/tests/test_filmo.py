@@ -108,6 +108,15 @@ def test_detail_preserves_offer_context_without_player_tokens() -> None:
     assert page.offers[2]["audio_languages"] == ["und"]
     assert all("token" not in offer for offer in page.offers)
     assert all("SYNTHETIC_SECRET_TOKEN" not in repr(offer) for offer in page.offers)
+
+
+def test_stray_end_tag_does_not_close_a_provider_chip():
+    body = fixture("filmo-detail.html").replace(
+        b"720p</span>\n      </button>",
+        b"720p</span></span>\n      </button>",
+    )
+    page = parse(body, "detail", "/movies/example-film")
+    assert len(page.offers) == 3
     assert len({offer["variant_anchor"] for offer in page.offers}) == 3
     assert all(validate(offer) == offer for offer in page.offers)
 

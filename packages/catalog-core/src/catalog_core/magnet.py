@@ -29,6 +29,7 @@ VARIANT_FIELDS = {"variant_anchor", "release_metadata"}
 
 
 def validate(payload: dict) -> dict:
+    require(type(payload) is dict, "expected object")
     variant = payload.get("provider") == "filmo.to"
     p = fields(payload, PAYLOAD_FIELDS | VARIANT_FIELDS if variant else PAYLOAD_FIELDS)
     require(

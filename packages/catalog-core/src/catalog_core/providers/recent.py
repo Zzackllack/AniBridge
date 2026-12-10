@@ -87,7 +87,7 @@ class RecentParser(HTMLParser):
         if tag in ("html", "body"):
             require(tag not in self.roots, "duplicate recent root")
             self.roots.add(tag)
-        classes = values.get("class", "").split()
+        classes = (values.get("class") or "").split()
         marker = (
             "newEpisodeList" if self.provider == "aniworld.to" else "new-episodes-table"
         )
@@ -107,7 +107,7 @@ class RecentParser(HTMLParser):
             self.target, self.languages, self.name, self.capture = None, set(), [], 0
             self.row_unknown = False
         if tag == "a":
-            href = values.get("href", "")
+            href = values.get("href") or ""
             parsed = urlsplit(href)
             if parsed.path == "/neue-episoden" and parsed.query:
                 self.pagination = True
@@ -127,7 +127,7 @@ class RecentParser(HTMLParser):
         if self.row and tag == "strong" and self.provider == "aniworld.to":
             self.capture = len(self.stack)
         if self.row and tag == "img" and self.provider == "aniworld.to":
-            value = values.get("data-src") or values.get("src", "")
+            value = values.get("data-src") or values.get("src") or ""
             flag = urlsplit(value).path.rsplit("/", 1)[-1]
             if flag in FLAGS:
                 self.languages.add(FLAGS[flag])
