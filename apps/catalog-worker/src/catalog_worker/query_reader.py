@@ -10,7 +10,14 @@ from pathlib import Path
 
 from catalog_core import query, schema
 from catalog_core.json_codec import ContractError, loads, require
-from catalog_core.protocol import Request, Response, Row, Title, request_digest
+from catalog_core.protocol import (
+    TITLE_ALIAS_LIMIT,
+    Request,
+    Response,
+    Row,
+    Title,
+    request_digest,
+)
 
 from .read_catalog import database_file, lease, provider_root
 
@@ -55,13 +62,13 @@ def titles(db: sqlite3.Connection, ids: set[str], provider: str) -> list[Title]:
         return []
     aliases: dict[str, list[str]] = defaultdict(list)
     # One grouped query replaces two lookups per title (400 round trips for a
-    # 200-title discovery page). row_number keeps the existing 33-alias bound.
+    # 200-title discovery page). The protocol accepts at most 32 aliases.
     for title_id, alias in db.execute(
         "SELECT title_id,display_alias FROM ("
         "SELECT title_id,display_alias,row_number() OVER "
         "(PARTITION BY title_id ORDER BY search_key) AS rank "
         f"FROM alias WHERE title_id IN ({placeholders})"
-        ") WHERE rank<=33 ORDER BY title_id,rank",
+        f") WHERE rank<={TITLE_ALIAS_LIMIT} ORDER BY title_id,rank",
         values,
     ):
         aliases[title_id].append(alias)
@@ -86,9 +93,11 @@ def execute(
     root: Path, request: Request, now: int, cancel: threading.Event | None = None
 ) -> Response:
     cancel = cancel or threading.Event()
-    deadline = time.monotonic() + 2
     root = provider_root(root, request.provider)
     with lease(root):
+        # Publisher lock wait is bounded separately; only catalog work consumes
+        # this request's SQL budget.
+        deadline = time.monotonic() + 2
         metadata = loads((root / "current.json").read_bytes(), 65536)
         require(metadata["provider"] == request.provider, "provider_unavailable")
         db = schema.connect(database_file(root, metadata))

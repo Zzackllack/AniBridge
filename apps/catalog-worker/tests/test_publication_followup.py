@@ -2,6 +2,8 @@
 
 import json
 import sqlite3
+import threading
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,6 +14,47 @@ from test_query import NOW, seed
 from catalog_worker import read_catalog
 from catalog_worker.publication_state import pending
 from catalog_worker.state import State
+
+
+def test_publisher_waits_for_a_reader_longer_than_sql_budget(tmp_path, monkeypatch):
+    state, config = seed(tmp_path)
+    state_path = Path(state.db.execute("PRAGMA database_list").fetchone()[2])
+    state.close()
+    root = config.output_dir
+    waiting_for_reader = threading.Event()
+    completed = threading.Event()
+    errors = []
+    real_lease = read_catalog.lease
+
+    @contextmanager
+    def observe_lease(root, *, write=False, **kwargs):
+        if write:
+            waiting_for_reader.set()
+        with real_lease(root, write=write, **kwargs):
+            yield
+
+    monkeypatch.setattr(read_catalog, "lease", observe_lease)
+
+    def publish_again():
+        worker_state = State(state_path, "aniworld.to")
+        try:
+            read_catalog.publish(config, worker_state, NOW + 1)
+        except Exception as exc:  # noqa: BLE001 -- assert the worker outcome below
+            errors.append(exc)
+        finally:
+            worker_state.close()
+            completed.set()
+
+    with read_catalog.lease(root):
+        writer = threading.Thread(target=publish_again)
+        writer.start()
+        assert waiting_for_reader.wait(5)
+        # A writer using the old two-second lock deadline would time out here.
+        assert not completed.wait(2.1)
+    writer.join(5)
+    assert completed.is_set()
+    assert errors == []
+    assert json.loads((root / "current.json").read_text())["revision"] == 2
 
 
 def rows(config, metadata):

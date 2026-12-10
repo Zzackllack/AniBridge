@@ -248,7 +248,9 @@ def save(
             "parent": details.get("parent") or compact(details),
             # These are checked language requests. Empty optional translations
             # are recorded separately and provide no positive name evidence.
-            "languages": details.get("_episode_languages", []),
+            "languages": details.get(
+                "_episode_languages", details.get("languages", [])
+            ),
             "missing_languages": details.get(
                 "_missing_episode_languages", details.get("missing_languages", [])
             ),

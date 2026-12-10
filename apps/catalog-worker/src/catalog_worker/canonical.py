@@ -7,15 +7,15 @@ independent export decision.
 
 import asyncio
 import hashlib
-import json
 import math
+import sqlite3
 import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
 from catalog_core.identity import mapping_id
-from catalog_core.json_codec import dumps, integer, require
+from catalog_core.json_codec import dumps, integer, loads, require
 from catalog_core.providers.transport import AdmissionDeferred, Fetch, Session
 
 from . import canonical_cache, descriptors, parent_evidence
@@ -34,6 +34,7 @@ from .transport import fetch
 
 MATCHER = "exact-title-year-3"
 ORIGIN = "https://skyhook.sonarr.tv"
+CANONICAL_BODY_BYTES = 8 * 1024**2
 
 
 class _CacheWriteFailure(Exception):
@@ -191,7 +192,7 @@ class Enricher:
             origin,
             path,
             query=query,
-            body_bytes=8 * 1024**2,
+            body_bytes=CANONICAL_BODY_BYTES,
             deadline=30,
             before_request=before_request,
             **({"bearer": bearer} if bearer else {}),
@@ -207,7 +208,7 @@ class Enricher:
                 response.retry_after, reason=response.outcome, status=response.status
             )
         try:
-            return json.loads(response.body)
+            return loads(response.body, CANONICAL_BODY_BYTES)
         except (ValueError, UnicodeError) as exc:
             raise CanonicalUnavailable(
                 None, reason="invalid_json", status=response.status
@@ -629,22 +630,25 @@ class Enricher:
                     # evidence. A full budget or storage quota must degrade this
                     # title; otherwise it escapes tick() and the same title is
                     # retried every maintain tick without per-title backoff.
+                    # One transaction: verified mapping + descriptor + cache
+                    # apply + scheduler/mapping_input acknowledgment. No
+                    # network await runs below this point.
                     try:
-                        # One transaction: verified mapping + descriptor + cache
-                        # apply + the scheduler/mapping_input acknowledgment. No
-                        # network await runs below this point.
                         with state.db:
-                            persisted = self._persist(
-                                state,
-                                row,
-                                mapped,
-                                compact_ids,
-                                details,
-                                canonical_episodes,
-                                acquired_at,
-                                digest,
-                                now,
-                            )
+                            try:
+                                persisted = self._persist(
+                                    state,
+                                    row,
+                                    mapped,
+                                    compact_ids,
+                                    details,
+                                    canonical_episodes,
+                                    acquired_at,
+                                    digest,
+                                    now,
+                                )
+                            except sqlite3.Error as exc:
+                                raise _CacheWriteFailure(exc) from exc
                             if persisted is not None:
                                 outcome = persisted
                             self._finish(
@@ -656,10 +660,14 @@ class Enricher:
                                 failures=0,
                                 mapped=True,
                             )
-                    except (ValueError, OSError, TimeoutError) as exc:
+                    except (
+                        ValueError,
+                        OSError,
+                        TimeoutError,
+                        sqlite3.OperationalError,
+                    ) as exc:
                         raise _CacheWriteFailure(exc) from exc
-                    else:
-                        recorded = True
+                    recorded = True
                 failures = 0
             except AdmissionDeferred:
                 self.last_work = "admission_deferred"

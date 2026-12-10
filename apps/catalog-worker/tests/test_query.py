@@ -1,6 +1,8 @@
 """Focused production read contract, replacement and outage tests."""
 
 import asyncio
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -709,6 +711,48 @@ def test_titles_aliases_and_mappings_use_batched_queries(tmp_path):
         assert len(selects) == 3
     finally:
         state.db.set_trace_callback(None)
+        state.close()
+
+
+def test_title_projection_caps_aliases_at_protocol_limit(tmp_path):
+    from catalog_worker.query_reader import titles
+
+    state, _config = seed(tmp_path)
+    try:
+        tid = state.db.execute("SELECT title_id FROM title LIMIT 1").fetchone()[0]
+        with state.db:
+            state.db.executemany(
+                "INSERT INTO alias VALUES(?,?,?)",
+                [(tid, f"{rank:03}", f"Alias {rank}") for rank in range(40)],
+            )
+        projected = titles(state.db, {tid}, "aniworld.to")
+        assert len(projected[0].aliases) == 32
+        assert projected[0].aliases == [f"Alias {rank}" for rank in range(32)]
+    finally:
+        state.close()
+
+
+def test_query_sql_budget_starts_after_publication_lease(tmp_path, monkeypatch):
+    from catalog_worker import query_reader
+
+    state, config = seed(tmp_path)
+    real_lease = query_reader.lease
+
+    @contextmanager
+    def delayed_lease(root):
+        time.sleep(2.1)
+        with real_lease(root):
+            yield
+
+    monkeypatch.setattr(query_reader, "lease", delayed_lease)
+    try:
+        response = query_reader.execute(
+            config.output_dir,
+            Request(operation="recent", params={"t": "search"}, limit=100),
+            NOW,
+        )
+        assert response.provider == "aniworld.to"
+    finally:
         state.close()
 
 

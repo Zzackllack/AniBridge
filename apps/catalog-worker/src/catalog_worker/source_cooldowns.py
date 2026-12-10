@@ -121,7 +121,9 @@ def clear(filename: Path, origins: list[str]) -> int:
         return 0
     with _writer(filename):
         receipt = SourceCooldowns(filename)
-        removed = [origin for origin in origins if origin in receipt.until]
+        removed = [
+            origin for origin in dict.fromkeys(origins) if origin in receipt.until
+        ]
         if not removed:
             return 0
         for origin in removed:

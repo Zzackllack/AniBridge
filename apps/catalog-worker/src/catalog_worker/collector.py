@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import sqlite3
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -433,6 +434,16 @@ class Collector:
                         schedule_listing=ready.plan.listing,
                     )
             raise
+        except sqlite3.OperationalError as exc:
+            self.state.db.set_progress_handler(None, 0)
+            if (
+                getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_INTERRUPT
+                or time.monotonic() < deadline
+            ):
+                raise
+            # Release the work reservation after the interrupted write rolls
+            # back. The local timeout should not count as a provider failure.
+            self.state.defer(ready.plan, int(self.clock()), 1)
         finally:
             self.state.db.set_progress_handler(None, 0)
 

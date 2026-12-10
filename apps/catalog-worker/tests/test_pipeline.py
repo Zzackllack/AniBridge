@@ -308,6 +308,34 @@ def test_rejected_page_clears_its_sql_deadline_before_failure_checkpoint(
             item.state.close()
 
 
+def test_sql_progress_interrupt_releases_page_lease(tmp_path, monkeypatch):
+    import time
+
+    group = collectors(tmp_path, title_deadline_s=0.02)
+    collector = group[0]
+    state = collector.state
+    work = state.claim(NOW)
+    plan = Plan(NOW, False, work, work["path"])
+
+    def run_past_deadline(_ready):
+        time.sleep(0.03)
+        state.db.execute(
+            "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<50000) SELECT sum(x) FROM n"
+        ).fetchone()
+
+    monkeypatch.setattr(collector, "_apply", run_past_deadline)
+    try:
+        collector.apply(Ready(plan, Page((), (), 0, "Title")))
+        row = state.db.execute(
+            "SELECT lease_until,due FROM work WHERE path=?", (work["path"],)
+        ).fetchone()
+        assert row["lease_until"] == 0
+        assert row["due"] >= NOW
+    finally:
+        for item in group:
+            item.state.close()
+
+
 def test_page_slice_deadline_and_redirect_request_budget(tmp_path):
     group = collectors(tmp_path, title_deadline_s=0.02, title_requests_per_slice=2)
     c = group[0]

@@ -25,6 +25,9 @@ from .publication_state import acknowledge
 from .state import State
 from .storage import check
 
+# Leave time for active readers to finish their separate SQL budgets.
+PUBLICATION_LOCK_WAIT_S = 10
+
 
 @contextmanager
 def lease(root: Path, *, write: bool = False, deadline_s: float = 2) -> Iterator[None]:
@@ -185,26 +188,29 @@ def _publish(config: Config, state: State, now: int, *, full: bool = False) -> d
         )
         with destination.open("rb") as stream:
             os.fsync(stream.fileno())
-        with phase("publication_lock"), lease(root, write=True):  # noqa: SIM117 -- time lock acquisition before commit
-            with phase("publication"):
-                previous = (
-                    loads((root / "current.json").read_bytes(), 65536)
-                    if (root / "current.json").exists()
-                    else {}
-                )
-                metadata["revision"] = previous.get("revision", 0) + 1
-                # The pointer is the sole commit point. A crash leaves either the old
-                # complete version or an unreferenced owned file for later cleanup.
-                metadata["database"] = f"read-{digest}.sqlite"
-                target = root / metadata["database"]
-                # Replacing identical bytes also repairs an existing corrupted file.
-                # The exclusive lease ensures no reader still owns the old inode.
-                os.replace(destination, target)
-                atomic_write(root / "current.json", dumps(metadata))
-                fsync_directory(root)
-                for old in root.glob("read-*.sqlite"):
-                    if old.name != metadata["database"]:
-                        old.unlink()
+        with (
+            phase("publication_lock"),
+            lease(root, write=True, deadline_s=PUBLICATION_LOCK_WAIT_S),
+            phase("publication"),
+        ):
+            previous = (
+                loads((root / "current.json").read_bytes(), 65536)
+                if (root / "current.json").exists()
+                else {}
+            )
+            metadata["revision"] = previous.get("revision", 0) + 1
+            # The pointer is the sole commit point. A crash leaves either the old
+            # complete version or an unreferenced owned file for later cleanup.
+            metadata["database"] = f"read-{digest}.sqlite"
+            target = root / metadata["database"]
+            # Replacing identical bytes also repairs an existing corrupted file.
+            # The exclusive lease ensures no reader still owns the old inode.
+            os.replace(destination, target)
+            atomic_write(root / "current.json", dumps(metadata))
+            fsync_directory(root)
+            for old in root.glob("read-*.sqlite"):
+                if old.name != metadata["database"]:
+                    old.unlink()
         acknowledge(
             state.db,
             snapshot.generation,

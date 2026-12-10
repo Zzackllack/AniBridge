@@ -14,6 +14,26 @@ from catalog_worker.parent_evidence import status
 from catalog_worker.transport import Fetch
 
 
+def test_descriptor_rewrite_preserves_cached_language_proof(tmp_path):
+    state, _ = seed(tmp_path)
+    try:
+        details = {
+            "tvdbId": 123,
+            "title": "Example",
+            "year": 2020,
+            "api": "skyhook-v1",
+            "_episode_languages": ["deu"],
+        }
+        descriptors.save(state, "123", details, [], NOW, 600)
+        cached = descriptors.cached([state], "123", NOW + 1, None, ("deu",))
+        assert cached is not None
+        details, episodes, _, _ = cached
+        descriptors.save(state, "123", details, episodes, NOW + 1, 600)
+        assert descriptors.cached([state], "123", NOW + 2, None, ("deu",))
+    finally:
+        state.close()
+
+
 @pytest.mark.parametrize(
     "damage",
     [

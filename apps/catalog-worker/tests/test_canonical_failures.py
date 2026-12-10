@@ -49,6 +49,11 @@ def test_retry_after_stops_other_titles_on_same_canonical_origin(status, outcome
         (Fetch("http_error", status=500), "http_error", 500),
         (Fetch("challenge_or_block", status=403), "challenge_or_block", 403),
         (Fetch("ok", b"private HTML token=secret", status=200), "invalid_json", 200),
+        (
+            Fetch("ok", b"[" * 1000 + b"0" + b"]" * 1000, status=200),
+            "invalid_json",
+            200,
+        ),
         (Fetch("ok", b"{}", status=200), "invalid_payload", None),
     ],
 )
@@ -321,7 +326,10 @@ def test_unexpected_key_error_becomes_a_bounded_source_failure(tmp_path, monkeyp
     state.close()
 
 
-@pytest.mark.parametrize("failure", ["descriptor_budget", "storage_full"])
+@pytest.mark.parametrize(
+    "failure",
+    ["descriptor_budget", "storage_full", "sqlite_error", "sqlite_commit_error"],
+)
 def test_series_descriptor_persistence_failure_stays_a_retryable_title(
     tmp_path, monkeypatch, failure
 ):
@@ -341,7 +349,7 @@ def test_series_descriptor_persistence_failure_stays_a_retryable_title(
 
         monkeypatch.setattr("catalog_worker.canonical.descriptors.save", exhausted)
         enricher = Enricher({}, fetcher=fetch, clock=lambda: NOW)
-    else:
+    elif failure == "storage_full":
 
         def exhausted(reserve):
             raise ValueError("storage_full")
@@ -349,6 +357,28 @@ def test_series_descriptor_persistence_failure_stays_a_retryable_title(
         enricher = Enricher(
             {}, fetcher=fetch, clock=lambda: NOW, storage_guard=exhausted
         )
+    elif failure == "sqlite_error":
+        import sqlite3
+
+        def exhausted(*args, **kwargs):
+            raise sqlite3.OperationalError("injected local write failure")
+
+        monkeypatch.setattr(Enricher, "_persist", exhausted)
+        enricher = Enricher({}, fetcher=fetch, clock=lambda: NOW)
+    else:
+        import sqlite3
+
+        failures = [0]
+
+        def exhausted(*args, **kwargs):
+            failures[0] += 1
+            if failures[0] == 1:
+                raise sqlite3.OperationalError("injected commit failure")
+            return original_finish(*args, **kwargs)
+
+        original_finish = Enricher._finish
+        monkeypatch.setattr(Enricher, "_finish", exhausted)
+        enricher = Enricher({}, fetcher=fetch, clock=lambda: NOW)
     reports = []
     enricher.on_failure = lambda provider, tid, error: reports.append(error)
     try:

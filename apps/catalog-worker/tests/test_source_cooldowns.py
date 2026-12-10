@@ -83,6 +83,24 @@ def test_failed_pause_write_is_fatal_and_keeps_last_complete_file(
     assert json.loads(before)["until"]["https://skyhook.sonarr.tv"] == NOW + 60
 
 
+def test_clear_cooldown_deduplicates_repeated_origin_arguments(tmp_path):
+    from catalog_worker.source_cooldowns import SourceCooldowns, clear
+
+    path = tmp_path / "canonical-cooldowns.json"
+    SourceCooldowns(path).pause("https://skyhook.sonarr.tv", 60, NOW)
+    assert (
+        clear(
+            path,
+            [
+                "https://skyhook.sonarr.tv",
+                "https://skyhook.sonarr.tv",
+            ],
+        )
+        == 1
+    )
+    assert SourceCooldowns(path).until == {}
+
+
 def test_worker_backup_retains_origin_pause_and_fractional_admission(tmp_path):
     from test_pipeline import collectors
 
