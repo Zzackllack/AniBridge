@@ -13,5 +13,7 @@ HOST = VideoHost(
         url=url,
         host_name="Streamtape",
     ),
-    available=lambda: upstream_extractor_available("get_direct_link_from_streamtape"),
+    available=lambda: upstream_extractor_available(
+        "streamtape", "get_direct_link_from_streamtape"
+    ),
 )

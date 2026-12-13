@@ -13,5 +13,7 @@ HOST = VideoHost(
         url=url,
         host_name="Doodstream",
     ),
-    available=lambda: upstream_extractor_available("get_direct_link_from_doodstream"),
+    available=lambda: upstream_extractor_available(
+        "doodstream", "get_direct_link_from_doodstream"
+    ),
 )

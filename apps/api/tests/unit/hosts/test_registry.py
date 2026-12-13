@@ -218,8 +218,31 @@ def test_bridged_host_reports_removed_upstream_extractor(monkeypatch):
         lambda name: None if name == "get_direct_link_from_streamtape" else len,
     )
 
+    def _no_module(name):
+        raise ImportError(name)
+
+    monkeypatch.setattr(bridge, "import_module", _no_module)
+
     assert not host_registry.get_host("Streamtape").is_available()
     assert host_registry.get_host("Filemoon").is_available()
+
+
+def test_availability_uses_the_resolver_module_fallback(monkeypatch):
+    """An extractor only reachable through its module still counts."""
+    import types
+
+    from app.hosts import bridge
+
+    module = types.SimpleNamespace(get_direct_link_from_streamtape=lambda url: url)
+    monkeypatch.setattr(bridge, "prepare_aniworld_home", lambda: None)
+    monkeypatch.setattr(bridge, "_get_registry_extractor", lambda _name: None)
+    monkeypatch.setattr(bridge, "import_module", lambda _name: module)
+
+    host = host_registry.get_host("Streamtape")
+    assert host.is_available()
+    assert host.resolve("https://streamtape.example/e/a") == (
+        "https://streamtape.example/e/a"
+    )
 
 
 def test_unavailable_host_is_skipped_before_any_request(monkeypatch):
@@ -228,16 +251,16 @@ def test_unavailable_host_is_skipped_before_any_request(monkeypatch):
     from app.core.downloader.errors import ProviderUnavailableError
 
     monkeypatch.setattr(
-        "app.hosts.streamtape.upstream_extractor_available", lambda _name: False
-    )
-    monkeypatch.setattr(
-        "app.core.downloader.sto_source.fetch_episode_provider_data",
-        lambda **_kwargs: {"German Dub": {"Streamtape": "https://s.to/r?t=x"}},
+        "app.hosts.streamtape.upstream_extractor_available", lambda *_args: False
     )
 
     def _no_network(**_kwargs):
         raise AssertionError("resolution must stop before any request")
 
+    # Not even the episode page is fetched for a host that cannot resolve.
+    monkeypatch.setattr(
+        "app.core.downloader.sto_source.fetch_episode_provider_data", _no_network
+    )
     monkeypatch.setattr(episode_module, "_get_direct_link_with_retries", _no_network)
     episode = episode_module.build_episode(
         slug="show", season=1, episode=1, site="s.to"

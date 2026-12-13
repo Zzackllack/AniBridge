@@ -21,15 +21,30 @@ def _get_registry_extractor(function_name: str):
     return None
 
 
-def upstream_extractor_available(function_name: str) -> bool:
-    """Return whether the installed aniworld still registers an extractor.
+def _load_extractor(module_name: str, function_name: str, host_name: str):
+    """Return the upstream extractor from the registry or its own module."""
+    extractor = _get_registry_extractor(function_name)
+    if extractor is not None:
+        return extractor
+    try:
+        module = import_module(f"aniworld.extractors.provider.{module_name}")
+        extractor = getattr(module, function_name)
+    except (ImportError, AttributeError) as exc:
+        logger.debug("{} host module import failed: {}", host_name, exc)
+        return None
+    return extractor if callable(extractor) else None
 
-    aniworld 5.1 removed its Streamtape, LoadX and Luluvdo extractors; their
-    AniBridge host entries stay so existing ``PROVIDER_ORDER`` values remain
-    valid, but resolution skips them without any network request.
+
+def upstream_extractor_available(module_name: str, function_name: str) -> bool:
+    """Return whether the installed aniworld still provides an extractor.
+
+    Uses the same lookup as :func:`resolve_via_aniworld`. aniworld 5.1 removed
+    its Streamtape, LoadX and Luluvdo extractors; their AniBridge host entries
+    stay so existing ``PROVIDER_ORDER`` values remain valid, but resolution
+    skips them without any network request.
     """
     prepare_aniworld_home()
-    return _get_registry_extractor(function_name) is not None
+    return _load_extractor(module_name, function_name, module_name) is not None
 
 
 def resolve_via_aniworld(
@@ -42,20 +57,7 @@ def resolve_via_aniworld(
     """Call an upstream aniworld extractor through a thin local host wrapper."""
     prepare_aniworld_home()
 
-    extractor = _get_registry_extractor(function_name)
-    if extractor is not None:
-        return extractor(url)
-
-    try:
-        module = import_module(f"aniworld.extractors.provider.{module_name}")
-        extractor = getattr(module, function_name)
-    except (ImportError, AttributeError) as exc:
-        logger.debug(
-            "{} host module import failed for {}: {}",
-            host_name,
-            url,
-            exc,
-        )
+    extractor = _load_extractor(module_name, function_name, host_name)
+    if extractor is None:
         return None
-
     return extractor(url)

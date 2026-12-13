@@ -433,18 +433,7 @@ class EpisodeCompat:
             ValueError: If the provider is not available for the language/site, no redirect URL is present,
                         the provider extractor is not implemented, or direct-link resolution fails.
         """
-        backend_language = self._normalize_language_for_backend(language)
-        redirect_url = self._get_provider_redirect_url(backend_language, provider_name)
-
-        if not redirect_url:
-            raise ProviderUnavailableError(
-                f"Video host '{provider_name}' returned no redirect URL.",
-                stage="episode metadata",
-                host=urlparse(self.link).hostname,
-            )
-
-        from niquests import RequestException, Timeout  # type: ignore
-
+        # Check the host first: provider data may need an episode page fetch.
         host = get_host(provider_name)
         if host is None:
             raise ProviderUnavailableError(
@@ -457,6 +446,18 @@ class EpisodeCompat:
                 "installed aniworld package.",
                 stage="video host selection",
             )
+
+        backend_language = self._normalize_language_for_backend(language)
+        redirect_url = self._get_provider_redirect_url(backend_language, provider_name)
+
+        if not redirect_url:
+            raise ProviderUnavailableError(
+                f"Video host '{provider_name}' returned no redirect URL.",
+                stage="episode metadata",
+                host=urlparse(self.link).hostname,
+            )
+
+        from niquests import RequestException, Timeout  # type: ignore
 
         try:
             return _get_direct_link_with_retries(

@@ -13,5 +13,7 @@ HOST = VideoHost(
         url=url,
         host_name="Filemoon",
     ),
-    available=lambda: upstream_extractor_available("get_direct_link_from_filemoon"),
+    available=lambda: upstream_extractor_available(
+        "filemoon", "get_direct_link_from_filemoon"
+    ),
 )

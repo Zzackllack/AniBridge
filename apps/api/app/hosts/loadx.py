@@ -13,5 +13,7 @@ HOST = VideoHost(
         url=url,
         host_name="LoadX",
     ),
-    available=lambda: upstream_extractor_available("get_direct_link_from_loadx"),
+    available=lambda: upstream_extractor_available(
+        "loadx", "get_direct_link_from_loadx"
+    ),
 )
