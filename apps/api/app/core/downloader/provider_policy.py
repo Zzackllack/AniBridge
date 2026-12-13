@@ -236,7 +236,7 @@ def fetch_verified_response(
     """Fetch a URL with verified TLS and a bounded, SSRF-safe redirect chain."""
     current_url = url
     expected_origin = allowed_origin.rstrip("/") if allowed_origin else None
-    origin_host = (urlparse(url).hostname or "").lower()
+    first_origin: tuple[str, int] | None = None
     hop_headers = dict(headers or {})
 
     for _redirect_number in range(_MAX_HTTP_REDIRECTS + 1):
@@ -247,9 +247,13 @@ def fetch_verified_response(
                 host=urlparse(current_url).hostname,
             )
         host, port, address = _validate_request_url(current_url, stage=stage)
-        if host.lower() != origin_host:
-            # Cookies and credentials belong to the requested host only; drop
-            # them for good once a redirect crosses to another host.
+        hop_origin = (host.lower(), port)
+        if first_origin is None:
+            first_origin = hop_origin
+        elif hop_origin != first_origin:
+            # Cookies and credentials belong to the requested origin only
+            # (host and port; the scheme is always https); drop them for good
+            # once a redirect leaves it.
             hop_headers = {
                 name: value
                 for name, value in hop_headers.items()

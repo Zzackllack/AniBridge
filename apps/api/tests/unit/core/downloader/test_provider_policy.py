@@ -388,3 +388,52 @@ def test_credentials_are_dropped_when_a_redirect_changes_host(monkeypatch):
         assert hop_headers["User-Agent"] == "UA"
     # Credentials stay dropped even if the chain returns to the first host.
     assert seen[-1][0] == "https://serienstream.to/back"
+
+
+def test_credentials_are_dropped_when_a_redirect_changes_port(monkeypatch):
+    """Same hostname on another port is another origin."""
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def _request(url, **kwargs):
+        seen.append((url, dict(kwargs["headers"])))
+        if url == "https://serienstream.to/r?t=x":
+            return FakeResponse(
+                302, url, headers={"Location": "https://serienstream.to:8443/e"}
+            )
+        return FakeResponse(200, url, text="<html>player</html>")
+
+    monkeypatch.setattr(provider_policy, "_request_pinned_https", _request)
+    provider_policy.fetch_verified_response(
+        "https://serienstream.to/r?t=x",
+        stage="VOE redirect",
+        timeout_seconds=4,
+        headers={"Cookie": "laravel_session=secret", "User-Agent": "UA"},
+    )
+
+    assert seen[0][1]["Cookie"] == "laravel_session=secret"
+    assert seen[1][0] == "https://serienstream.to:8443/e"
+    assert "Cookie" not in seen[1][1]
+    assert seen[1][1]["User-Agent"] == "UA"
+
+
+def test_credentials_survive_a_same_origin_redirect(monkeypatch):
+    """An explicit default port is still the same origin."""
+    seen: list[dict[str, str]] = []
+
+    def _request(url, **kwargs):
+        seen.append(dict(kwargs["headers"]))
+        if url == "https://serienstream.to/r?t=x":
+            return FakeResponse(
+                302, url, headers={"Location": "https://SerienStream.to:443/e"}
+            )
+        return FakeResponse(200, url, text="<html>player</html>")
+
+    monkeypatch.setattr(provider_policy, "_request_pinned_https", _request)
+    provider_policy.fetch_verified_response(
+        "https://serienstream.to/r?t=x",
+        stage="VOE redirect",
+        timeout_seconds=4,
+        headers={"Cookie": "laravel_session=secret"},
+    )
+
+    assert [hop["Cookie"] for hop in seen] == ["laravel_session=secret"] * 2
