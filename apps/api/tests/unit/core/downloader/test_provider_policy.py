@@ -323,3 +323,60 @@ def _reject_private_address(host: str) -> tuple[str, ...]:
     if host == "127.0.0.1":
         raise ValueError("private")
     return ("93.184.216.34",)
+
+
+@pytest.mark.parametrize("destination", ["catalog.example:8443", "host.example"])
+def test_redirect_drops_credentials_permanently_on_origin_change(
+    monkeypatch, destination: str
+) -> None:
+    seen = []
+    hops = iter(
+        [
+            "https://CATALOG.example:443/second",
+            f"https://{destination}/third",
+            "https://catalog.example/last",
+        ]
+    )
+
+    def request(url: str, *, headers, **kwargs) -> FakeResponse:
+        seen.append(dict(headers))
+        if location := next(hops, None):
+            return FakeResponse(302, url, headers={"Location": location})
+        return FakeResponse(200, url)
+
+    monkeypatch.setattr(provider_policy, "_request_pinned_https", request)
+    public = {"User-Agent": "AniBridge"}
+    original = {
+        **public,
+        "Cookie": "a=b",
+        "AUTHORIZATION": "Bearer example",
+        "Proxy-Authorization": "example",
+    }
+    provider_policy.fetch_verified_response(
+        "https://catalog.example/first",
+        stage="redirect",
+        timeout_seconds=4,
+        headers=original,
+    )
+    assert seen == [original, original, public, public]
+
+
+@pytest.mark.parametrize(
+    ("body", "blocked"),
+    [
+        (
+            "<script>window.parent.postMessage({type:'frameBridge'}, origin)</script>",
+            True,
+        ),
+        ('<script src="/frameBridge.js"></script>', False),
+        (
+            'Checking your browser<script src="/.well-known/ddos-guard/check.js"></script>',
+            True,
+        ),
+        ('<script src="/.well-known/ddos-guard/check.js"></script>', False),
+    ],
+)
+def test_redirect_gate_requires_more_than_a_script_reference(
+    body: str, blocked: bool
+) -> None:
+    assert provider_policy.looks_like_verification_page(body) is blocked

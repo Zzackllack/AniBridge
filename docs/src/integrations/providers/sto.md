@@ -63,9 +63,11 @@ AniBridge includes S.to-specific parsing for episode pages. In practical terms, 
 
 Episode metadata is fetched only from the configured `STO_BASE_URL`, with TLS
 verification and bounded redirects. AniBridge does not inherit upstream's
-automatic mirror or raw-IP fallback. If Serienstream returns a CAPTCHA or
-Turnstile document, the request fails with a verification-required error;
-interactive browser solving is not part of the default runtime.
+automatic mirror or raw-IP fallback. A search can succeed even when a download
+requires verification. If Serienstream sends the player to a verification
+dialog or a host returns a browser challenge, AniBridge stops the download and
+reports that verification is required. The default runtime cannot complete
+that interactive step.
 
 ## Configuration
 
