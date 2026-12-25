@@ -43,7 +43,7 @@ def transport(pages, **kwargs):
 
 def test_resolution_pins_each_hop_and_keeps_tokens_out_of_repr():
     pages = {
-        "/anime/stream/example/staffel-1/episode-1": (
+        "/anime/example/staffel-1/episode-1": (
             200,
             {},
             b'<li data-lang-key="1" data-link-target="redirect"><a href="/redirect/one"><h4>VOE</h4></a></li>',
@@ -56,7 +56,7 @@ def test_resolution_pins_each_hop_and_keeps_tokens_out_of_repr():
         result = resolve(
             {
                 "provider": "aniworld.to",
-                "path": next(iter(pages)),
+                "path": "/anime/stream/example/staffel-1/episode-1",
                 "language": "de-dub",
             },
             "https://aniworld.example",
@@ -292,7 +292,7 @@ def test_megakino_selects_labelled_player_without_assuming_original_language():
 )
 def test_installed_pure_host_parsers_share_bounded_transport(host, player):
     pages = {
-        "/anime/stream/example/staffel-1/episode-1": (
+        "/anime/example/staffel-1/episode-1": (
             200,
             {},
             f'<li data-lang-key="1" data-link-target="r"><a href="/r/host"><h4>{host}</h4></a></li>'.encode(),
@@ -304,7 +304,7 @@ def test_installed_pure_host_parsers_share_bounded_transport(host, player):
         result = resolve(
             {
                 "provider": "aniworld.to",
-                "path": next(iter(pages)),
+                "path": "/anime/stream/example/staffel-1/episode-1",
                 "language": "de-dub",
             },
             "https://provider.example",
@@ -786,7 +786,7 @@ def test_filmo_ephemeral_token_lookup_survives_duplicate_offer_chips():
 
 def test_unsupported_hosts_do_not_consume_a_supported_offer_or_run_legacy_network():
     pages = {
-        "/anime/stream/example/staffel-1/episode-1": (
+        "/anime/example/staffel-1/episode-1": (
             200,
             {},
             b'<li data-lang-key="1" data-link-target="r"><a href="/r/unsupported"><h4>Streamtape</h4></a></li><li data-lang-key="1" data-link-target="r"><a href="/r/source"><h4>Vidoza</h4></a></li>',
@@ -802,7 +802,7 @@ def test_unsupported_hosts_do_not_consume_a_supported_offer_or_run_legacy_networ
         result = resolve(
             {
                 "provider": "aniworld.to",
-                "path": next(iter(pages)),
+                "path": "/anime/stream/example/staffel-1/episode-1",
                 "language": "de-dub",
             },
             "https://provider.example",
@@ -935,3 +935,50 @@ def test_host_api_helpers_reject_malformed_ports_and_authorities(url):
 
     assert byse_api(url) is None
     assert filemoon_api(url) is None
+
+
+def test_aniworld_movie_uses_current_path_and_language_specific_button():
+    budget, calls, _, _ = transport(
+        {
+            "/anime/example/staffel-0/episode-2": (
+                200,
+                {},
+                b"""
+            <button data-provider-name="VOE" data-language-id="1" data-play-url="/wrong"></button>
+            <button data-provider-name="VOE" data-language-id="3" data-play-url="/r?t=temporary"></button>
+        """,
+            ),
+            "/r": (200, {}, b"player"),
+        }
+    )
+    try:
+        result = resolve(
+            {
+                "provider": "aniworld.to",
+                "path": "/anime/stream/example/filme/film-2",
+                "language": "de-sub",
+            },
+            "https://aniworld.example",
+            ("VOE",),
+            budget,
+            source_parser=lambda html: "https://media.example/video.m3u8",
+            redirect_parser=lambda html, url: None,
+        )
+        assert calls[1].url.query == b"t=temporary"
+        assert result.host == "VOE"
+    finally:
+        budget.close()
+
+
+def test_aniworld_offer_languages_match_worker_fallbacks():
+    from app.catalog.aniworld_resolution import offers
+
+    html = """
+        <button data-play-url="/r?track=1" data-provider-name="VOE" data-track-key="ja+de"></button>
+        <button data-play-url="/r?track=2" data-provider-name="Filemoon" data-language-label="Deutsch · Untertitel"></button>
+        <button data-play-url="/wrong" data-provider-name="Vidoza" data-language-id="99" data-track-key="ja+de"></button>
+    """
+    assert offers(html, "https://example.test", "de-sub") == {
+        "VOE": "https://example.test/r?track=1",
+        "Filemoon": "https://example.test/r?track=2",
+    }

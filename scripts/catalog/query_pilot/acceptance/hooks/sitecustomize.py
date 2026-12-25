@@ -22,7 +22,8 @@ EPISODE = (
     "/serie" if PROVIDER == "s.to" else "/anime/stream"
 ) + "/generated-client-fixture/staffel-1/episode-1"
 URLS = {
-    "https://fixture.invalid" + EPISODE: "provider",
+    "https://fixture.invalid"
+    + EPISODE.replace("/anime/stream/", "/anime/"): "provider",
     "https://fixture.invalid/player": "player",
     "https://media.fixture.invalid/generated.mp4": "media",
 }
@@ -83,7 +84,7 @@ class Transport(httpx.BaseTransport):
             html = (
                 "<html><body>"
                 + "".join(
-                    f'<li data-lang-key="{key}" data-link-target="/player"><h4>Vidoza</h4><a href="/player">generated</a></li>'
+                    f'<button data-language-id="{key}" data-play-url="/player" data-provider-name="Vidoza"></button>'
                     for key in ("1", "2")
                 )
                 + "</body></html>"

@@ -10,6 +10,8 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 from catalog_core import identity
+from catalog_core.providers.aniworld_languages import LANGUAGES, button_language
+from catalog_core.providers.aniworld_paths import fetch_path
 from catalog_core.providers.sto_languages import LABELS as STO_LABELS
 
 from app.core.downloader.errors import ProviderResolutionError
@@ -17,8 +19,6 @@ from app.hosts import catalog_sources
 
 from .media_captions import CaptionTrack
 from .resolution_transport import Budget, ResolutionError
-
-LANGUAGES = {"de-dub": "1", "en-sub": "2", "de-sub": "3"}
 
 
 @dataclass(frozen=True)
@@ -35,30 +35,28 @@ def offers(
         from .megakino_resolution import offers as movie_offers
 
         return movie_offers(html, origin, language)
-    if provider == "s.to":
-        # Keep the provider's explicit label semantics. AniWorld numeric keys
-        # describe a different language set and cannot be reused here.
-        labels = {
-            label for label, observed in STO_LABELS.items() if observed == language
-        }
-        if not labels:
-            raise ResolutionError("unavailable")
-        soup = BeautifulSoup(html, "html.parser")
-        found = {}
-        for row in soup.select("button[data-play-url][data-provider-name]"):
-            if row.get("data-language-label") not in labels:
-                continue
-            name, target = row.get("data-provider-name"), row.get("data-play-url")
-            if name and target and name not in found:
-                found[name] = urljoin(origin, target)
-        return found
-    code = LANGUAGES.get(language)
-    if code is None:
+    languages = STO_LABELS if provider == "s.to" else LANGUAGES
+    if language not in languages.values():
         raise ResolutionError("unavailable")
     soup = BeautifulSoup(html, "html.parser")
     found = {}
+    for row in soup.select("button[data-play-url][data-provider-name]"):
+        observed = (
+            STO_LABELS.get(row.get("data-language-label"))
+            if provider == "s.to"
+            else button_language(row.attrs)
+        )
+        if observed != language:
+            continue
+        name, target = row.get("data-provider-name"), row.get("data-play-url")
+        if name and target and name not in found:
+            found[name] = urljoin(origin, target)
+    if provider == "s.to":
+        return found
+
+    # Legacy AniWorld pages used list items instead of player buttons.
     for row in soup.select("li[data-lang-key][data-link-target]"):
-        if row.get("data-lang-key") != code:
+        if LANGUAGES.get(row.get("data-lang-key")) != language:
             continue
         label = row.find("h4")
         anchor = row.find("a", href=True)
@@ -81,6 +79,8 @@ def resolve(
     if payload["provider"] not in ("aniworld.to", "s.to", "megakino", "filmo.to"):
         raise ResolutionError("extraction_error")
     path = identity.path(payload["path"])
+    if payload["provider"] == "aniworld.to":
+        path = fetch_path(path)
     if payload["provider"] == "megakino" and (
         payload.get("kind") != "movie"
         or re.fullmatch(r"/films/[1-9][0-9]*-[^/]+\.html", path) is None
