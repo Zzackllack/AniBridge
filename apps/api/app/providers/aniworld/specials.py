@@ -9,6 +9,7 @@ import unicodedata
 from urllib.parse import urlencode
 
 from bs4 import BeautifulSoup  # type: ignore
+from catalog_core.providers.aniworld_paths import canonical_path, fetch_path
 from loguru import logger
 
 from app.config import (
@@ -20,7 +21,10 @@ from app.config import (
 )
 from app.utils.http_client import get as http_get
 
-_FILM_PATH_RE = re.compile(r"/filme/film-(\d+)")
+_FILM_LINK_RE = re.compile(
+    r"((?:/anime/(?:stream/)?[^/\s'\"<>]+)?"
+    r"/(?:filme/film-(\d+)|staffel-0/episode-(\d+)))"
+)
 _PART_NUMBER_RE = re.compile(r"\b(?:part|teil)\s*(\d+)\b", re.IGNORECASE)
 
 _DEFAULT_TIMEOUT_SECONDS = max(1.0, float(SPECIALS_METADATA_TIMEOUT_SECONDS))
@@ -232,41 +236,61 @@ def _title_score(left: str, right: str) -> float:
     return max(0.0, min(1.0, score))
 
 
+def _film_link_from_row(row: Any) -> re.Match[str] | None:
+    """Find either the legacy film link or the current season-zero link in a row."""
+    for element in [row, *row.find_all(True)]:
+        for attribute in ("href", "onclick", "data-href", "data-url"):
+            value = element.get(attribute)
+            if not value:
+                continue
+            match = _FILM_LINK_RE.search(str(value))
+            if match is not None:
+                return match
+    return None
+
+
+def _node_text(node: Any) -> str:
+    if node is None:
+        return ""
+    text = node.get_text(" ", strip=True)
+    return text or str(node.get("title") or "").strip()
+
+
 def parse_filme_entries(html_text: str) -> List[AniworldSpecialEntry]:
     """
-    Parse AniWorld "filme" HTML and extract special entries from the season 0 table.
+    Parse AniWorld specials HTML from the legacy season-0 table or the
+    current ``/anime/<slug>/staffel-0`` episode table.
 
     Parameters:
-        html_text (str): HTML content of an AniWorld "filme" page.
+        html_text (str): HTML content of an AniWorld specials/movies page.
 
     Returns:
-        list[AniworldSpecialEntry]: A list of AniworldSpecialEntry objects extracted from the season 0 table, sorted by film_index. If the season 0 table is absent, returns an empty list.
+        list[AniworldSpecialEntry]: Entries sorted by film_index; empty when
+        neither markup variant contains season-zero rows.
     """
     soup = BeautifulSoup(html_text, "html.parser")
-    season_zero = soup.find("tbody", id="season0")
-    if season_zero is None:
-        return []
-
     entries: List[AniworldSpecialEntry] = []
-    for row in season_zero.find_all("tr"):
-        link_tag = row.find("a", href=_FILM_PATH_RE)
-        if link_tag is None:
+    seen: set[int] = set()
+    for row in soup.find_all("tr"):
+        link_match = _film_link_from_row(row)
+        if link_match is None:
             continue
 
-        href = str(link_tag.get("href") or "").strip()
-        film_match = _FILM_PATH_RE.search(href)
-        if film_match is None:
+        href = canonical_path(link_match.group(1))
+        film_index = int(link_match.group(2) or link_match.group(3))
+        if film_index in seen:
             continue
-        film_index = int(film_match.group(1))
+        seen.add(film_index)
 
-        title_td = row.find("td", class_="seasonEpisodeTitle")
+        title_td = row.find(
+            "td",
+            class_=lambda value: value in {"seasonEpisodeTitle", "episode-title-cell"},
+        )
         title_de = ""
         title_alt = ""
         if title_td is not None:
-            strong = title_td.find("strong")
-            span = title_td.find("span")
-            title_de = (strong.get_text(" ", strip=True) if strong else "").strip()
-            title_alt = (span.get_text(" ", strip=True) if span else "").strip()
+            title_de = _node_text(title_td.find("strong"))
+            title_alt = _node_text(title_td.find("span"))
 
         tag_source = " ".join(part for part in [title_de, title_alt] if part)
         tags = tuple(
@@ -357,7 +381,7 @@ def fetch_filme_entries(
     if cached is not None:
         return cached
 
-    url = f"{base_url.rstrip('/')}/anime/stream/{slug}/filme"
+    url = f"{base_url.rstrip('/')}{fetch_path(f'/anime/stream/{slug}/filme')}"
     response = http_get(url, timeout=timeout_seconds)
     if response.status_code == 404:
         _set_cached_entries(slug, [])

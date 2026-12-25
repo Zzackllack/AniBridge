@@ -167,6 +167,33 @@ def test_fetch_verified_response_classifies_terminal_source(status_code, monkeyp
         )
 
 
+def test_detects_ddos_guard_and_cloudflare_challenge_pages() -> None:
+    assert provider_policy.looks_like_verification_page(
+        "<title>DDoS-Guard</title><script src='/.well-known/ddos-guard/check.js'></script>"
+    )
+    assert provider_policy.looks_like_verification_page(
+        "<title>Just a moment...</title><div id='challenge-running'></div>"
+    )
+    assert provider_policy.looks_like_verification_page(
+        "<title>Stream wird vorbereitet...</title>"
+    )
+
+
+def test_player_prepare_controls_on_valid_episode_are_not_a_challenge() -> None:
+    html = """
+    <div id="playerPrepareModal" data-turnstile-sitekey="site-key"
+         data-altcha-challenge-url="https://aniworld.to/api/inline/verify-init">
+      <h5 id="playerPrepareModalLabel">Video wird vorbereitet...</h5>
+      <form id="player-prepare-form" action="/r">
+        <div id="player-prepare-turnstile"></div>
+        <div id="player-prepare-altcha"></div>
+      </form>
+    </div>
+    <button data-play-url="/r?t=abc" data-provider-name="VOE"></button>
+    """
+    assert not provider_policy.looks_like_verification_page(html)
+
+
 def test_challenge_script_on_valid_page_is_not_a_false_positive(monkeypatch):
     html = "<script src='https://challenges.cloudflare.com/turnstile.js'></script><video></video>"
     monkeypatch.setattr(

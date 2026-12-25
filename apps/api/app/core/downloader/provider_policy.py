@@ -35,7 +35,17 @@ def looks_like_verification_page(html: str) -> bool:
         ("stream wird vorbereitet", "captcha"),
         ("challenge-platform", "cf-turnstile-response"),
     )
-    return any(first in lowered and second in lowered for first, second in marker_pairs)
+    if any(first in lowered and second in lowered for first, second in marker_pairs):
+        return True
+    # Player pages also include challenge scripts and hidden modal controls.
+    # Only treat the standalone interstitial titles as sufficient evidence.
+    page_markers = (
+        "<title>ddos-guard",
+        "<title>just a moment",
+        "<title>attention required! | cloudflare",
+        "<title>stream wird vorbereitet",
+    )
+    return any(marker in lowered for marker in page_markers)
 
 
 def _resolve_public_addresses(host: str, port: int) -> tuple[str, ...]:

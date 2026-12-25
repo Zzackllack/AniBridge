@@ -22,8 +22,8 @@
   to avoid live per-episode quality probes and reduce Sonarr timeouts.
 - Uses `title_resolver` and `EpisodeAvailability` cache for slug matching.
 - For AniWorld specials/extras, applies metadata-backed alias/source
-  mapping so Sonarr numbering can differ from AniWorld `film-N`
-  ordering.
+  mapping so Sonarr numbering can differ from AniWorld season-zero
+  ordering. Stored film anchors retain `/filme/film-N`.
 
 Provider outages preserve usable sibling search rows. When
 `X-AniBridge-Catalog-Partial=true` is present, `total` counts only successful
