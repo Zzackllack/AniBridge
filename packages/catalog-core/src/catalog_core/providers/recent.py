@@ -1,7 +1,7 @@
 """Bounded recent-page hints, never a complete catalog or playable offer.
 
-Selectors are based on the permitted 2026-10-01 pages. Ignore displayed dates:
-AniWorld has day precision and neither provider exposes a durable sequence.
+Selectors cover AniWorld's current table and legacy list markup as well as the
+s.to table. Ignore displayed dates: neither provider exposes a durable sequence.
 """
 
 from dataclasses import dataclass
@@ -12,6 +12,8 @@ from catalog_core.identity import path as normalize_path
 from catalog_core.json_codec import require
 
 from .adapters import adapter
+from .aniworld_languages import LANGUAGE_LABELS, LEGACY_FLAGS
+from .aniworld_paths import canonical_path
 from .sto_languages import LABELS
 
 MAX_ENTRIES = 512
@@ -30,12 +32,6 @@ VOID = {
     "source",
     "track",
     "wbr",
-}
-
-FLAGS = {
-    "german.svg": "de-dub",
-    "japanese-german.svg": "de-sub",
-    "japanese-english.svg": "en-sub",
 }
 
 
@@ -88,20 +84,21 @@ class RecentParser(HTMLParser):
             require(tag not in self.roots, "duplicate recent root")
             self.roots.add(tag)
         classes = (values.get("class") or "").split()
-        marker = (
-            "newEpisodeList" if self.provider == "aniworld.to" else "new-episodes-table"
+        markers = (
+            {"newEpisodeList", "new-episodes-table"}
+            if self.provider == "aniworld.to"
+            else {"new-episodes-table"}
         )
-        if marker in classes:
+        if markers.intersection(classes):
             require(not self.found, "ambiguous recent container")
             self.found, self.container = True, len(self.stack)
         if not self.container:
             return
         if not self.row and (
-            self.provider == "aniworld.to"
+            tag == "tr"
+            or self.provider == "aniworld.to"
             and tag == "div"
             and "row" in classes
-            or self.provider == "s.to"
-            and tag == "tr"
         ):
             self.row = len(self.stack)
             self.target, self.languages, self.name, self.capture = None, set(), [], 0
@@ -111,7 +108,12 @@ class RecentParser(HTMLParser):
             parsed = urlsplit(href)
             if parsed.path == "/neue-episoden" and parsed.query:
                 self.pagination = True
-            if adapter(self.provider).EPISODE.fullmatch(parsed.path):
+            path = (
+                canonical_path(parsed.path)
+                if self.provider == "aniworld.to"
+                else parsed.path
+            )
+            if adapter(self.provider).EPISODE.fullmatch(path):
                 require(
                     (parsed.scheme, parsed.netloc)
                     in (("", ""), (self.origin.scheme, self.origin.netloc))
@@ -120,19 +122,30 @@ class RecentParser(HTMLParser):
                     "foreign recent episode",
                 )
                 require(self.row != 0, "episode outside recent row")
-                require(self.target in (None, parsed.path), "ambiguous recent row")
-                self.target = normalize_path(parsed.path)
-                if self.provider == "s.to":
-                    self.capture = len(self.stack)
+                target = normalize_path(path)
+                require(self.target in (None, target), "ambiguous recent row")
+                self.target = target
+                self.capture = len(self.stack)
         if self.row and tag == "strong" and self.provider == "aniworld.to":
             self.capture = len(self.stack)
         if self.row and tag == "img" and self.provider == "aniworld.to":
             value = values.get("data-src") or values.get("src") or ""
             flag = urlsplit(value).path.rsplit("/", 1)[-1]
-            if flag in FLAGS:
-                self.languages.add(FLAGS[flag])
+            if flag in LEGACY_FLAGS:
+                self.languages.add(LEGACY_FLAGS[flag])
             elif "flag" in classes:
                 self.row_unknown = True
+        if (
+            self.row
+            and tag == "span"
+            and self.provider == "aniworld.to"
+            and "track-lang-compact" in classes
+        ):
+            language = LANGUAGE_LABELS.get(values.get("aria-label") or "")
+            if language is None:
+                self.row_unknown = True
+            else:
+                self.languages.add(language)
         if self.row and tag == "svg" and self.provider == "s.to":
             label = values.get("title")
             if label in LABELS:

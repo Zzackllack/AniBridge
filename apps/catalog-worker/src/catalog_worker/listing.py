@@ -44,7 +44,13 @@ class Traversal:
 
     def next_path(self, initial: str) -> str | None:
         with atomic(self.db):
-            if not self.db.execute("SELECT 1 FROM listing_page").fetchone():
+            # A traversal retains its root until acceptance. A different root
+            # (e.g. AniWorld's redesign) invalidates any staged pagination.
+            # Restart only this traversal, leaving accepted observations intact.
+            if not self.db.execute(
+                "SELECT 1 FROM listing_page WHERE path=?", (initial,)
+            ).fetchone():
+                self.clear()
                 self.db.execute("INSERT INTO listing_page(path) VALUES(?)", (initial,))
         row = self.db.execute(
             "SELECT path FROM listing_page WHERE complete=0 ORDER BY path LIMIT 1"

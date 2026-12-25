@@ -176,10 +176,13 @@ async def collect_title(
     from catalog_core.identity import path as validate_path
     from catalog_core.providers.adapters import adapter
     from catalog_core.providers.aniworld import Link
+    from catalog_core.providers.aniworld_paths import canonical_path
 
     from .read_catalog import publish
 
     config = load(path)
+    if provider == "aniworld.to":
+        title_path = canonical_path(validate_path(title_path))
     if (
         sys.platform != "linux"
         or provider not in config.providers

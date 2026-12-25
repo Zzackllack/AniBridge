@@ -5,6 +5,7 @@ import sys
 
 import pytest
 from catalog_core.providers.recent import Change, Window
+
 from catalog_worker.aniworld import Link, Page
 from catalog_worker.collector import Collector, Plan, Ready
 from catalog_worker.config import LIMITS, Config
@@ -20,7 +21,7 @@ NOW = 1800000000
 def test_default_signal_route_fetches_only_missing_parents_and_advertised_episode(
     tmp_path, provider
 ):
-    prefix = "/anime/stream/" if provider == "aniworld.to" else "/serie/"
+    prefix = "/anime/" if provider == "aniworld.to" else "/serie/"
     title = prefix + "example"
     episode = title + "/staffel-1/episode-2"
     if provider == "aniworld.to":
@@ -30,7 +31,7 @@ def test_default_signal_route_fetches_only_missing_parents_and_advertised_episod
         recent = f'<table class="new-episodes-table"><tr><td><a href="{episode}">Example</a></td><td><svg title="Deutsch"></svg></td></tr></table>'
         detail = '<h1>Example</h1><h2>S01E02: Zwei (Two)</h2><button data-play-url="/private" data-provider-name="VOE" data-language-label="Deutsch"></button>'
     pages = {
-        "/animes-alphabet"
+        "/animes"
         if provider == "aniworld.to"
         else "/serien": f'<a href="{title}">Example</a>',
         "/neue-episoden": recent,

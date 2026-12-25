@@ -4,12 +4,12 @@ import asyncio
 import sys
 
 import pytest
+from test_pipeline import NOW, collectors
 
 from catalog_worker.aniworld import Page
 from catalog_worker.collector import Ready
 from catalog_worker.state import State
 from catalog_worker.transport import Fetch
-from test_pipeline import NOW, collectors
 
 
 def test_half_open_reservation_persists_and_success_closes_circuit(tmp_path):
@@ -95,7 +95,8 @@ def test_probe_runs_rate_limited_transport_and_real_parser(tmp_path):
         ready = asyncio.run(c.collect(plan))
         c.apply(ready)
         assert ready.outcome == "ok"
-        assert starts == [plan.path]
+        assert plan.path.startswith("/anime/stream/")
+        assert starts == [plan.path.replace("/anime/stream/", "/anime/")]
         assert (
             c.state.db.execute("SELECT count(*) FROM request_start").fetchone()[0] == 1
         )

@@ -12,6 +12,7 @@ from pathlib import Path
 from catalog_core.files import ProcessLock, atomic_write, fsync_directory
 from catalog_core.identity import entity_id, mapping_id, title_id
 from catalog_core.json_codec import dumps
+from catalog_core.providers.aniworld_paths import canonical_path
 from catalog_core.providers.transport import Fetch
 
 from .collector import Collector
@@ -97,7 +98,7 @@ async def seed(config_path: Path) -> dict:
         episodes = [title + f"/staffel-1/episode-{n}" for n in range(1, 21)]
         pages = {
             (
-                "/animes-alphabet" if provider == "aniworld.to" else "/serien"
+                "/animes" if provider == "aniworld.to" else "/serien"
             ): f'<html><body><a href="{title}">{NAME}</a></body></html>',
             title: "<html><body><h1>"
             + NAME
@@ -118,7 +119,7 @@ async def seed(config_path: Path) -> dict:
             requests += 1
             if requests > 24:
                 raise ValueError("fixture request bound")
-            body = pages[path]
+            body = pages[canonical_path(path) if provider == "aniworld.to" else path]
             if provider == "s.to" and "/episode-" in path:
                 body = '<html><body><h1>Generated</h1><button data-play-url="/player" data-provider-name="Vidoza" data-language-label="Deutsch"></button><button data-play-url="/player" data-provider-name="Vidoza" data-language-label="Englisch"></button></body></html>'
             return Fetch("ok", body.encode())

@@ -47,7 +47,7 @@ def test_normal_multi_provider_command_resumes_and_keeps_failed_provider(
         fetched.append((provider, path))
         if fail and provider == "s.to":
             return Fetch("challenge_or_block")
-        title = "/serie/ordinary" if provider == "s.to" else "/anime/stream/ordinary"
+        title = "/serie/ordinary" if provider == "s.to" else "/anime/ordinary"
         episode = title + "/staffel-1/episode-1"
         if path == "/neue-episoden":
             body = (
@@ -55,7 +55,7 @@ def test_normal_multi_provider_command_resumes_and_keeps_failed_provider(
                 if provider == "aniworld.to"
                 else '<html><body><table class="new-episodes-table"></table></body></html>'
             )
-        elif path in ("/animes-alphabet", "/serien"):
+        elif path in ("/animes", "/serien"):
             body = f'<html><body><a href="{title}">Ordinary</a></body></html>'
         elif path == title:
             body = f'<html><body><h1>Ordinary</h1><a href="{episode}">A unique title</a></body></html>'

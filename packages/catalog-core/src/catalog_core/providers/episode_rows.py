@@ -1,7 +1,8 @@
 """Explicit season-row metadata; missing labels never establish absence.
 
-Recognized AniWorld microdata and Serienstream v2 rows are bounded positive
-observations. No host hints, player URLs, inferred languages or numbering maps.
+Recognized AniWorld microdata/redesigned rows and Serienstream v2 rows are
+bounded positive observations. No host hints, player URLs, inferred languages
+or numbering maps.
 """
 
 import re
@@ -11,7 +12,16 @@ from pathlib import PurePosixPath
 from catalog_core.identity import path as normalize_path
 from catalog_core.json_codec import require
 
+from .aniworld_languages import LEGACY_FLAGS
+from .aniworld_paths import canonical_path
 from .sto_languages import FLAGS
+
+NEW_FLAGS = {
+    ("dub", "german"): "de-dub",
+    ("dub", "english"): "en-dub",
+    ("sub", "german"): "de-sub",
+    ("sub", "english"): "en-sub",
+}
 
 
 class Rows(HTMLParser):
@@ -21,47 +31,73 @@ class Rows(HTMLParser):
         self.rows = {}
         self.row = None
         self.capture = None
+        self.chip_stack = []
+
+    def target(self, raw: str) -> str | None:
+        origin = f"https://{self.provider}"
+        if raw.startswith(origin + "/"):
+            raw = raw[len(origin) :]
+        if self.provider == "aniworld.to":
+            raw = canonical_path(raw)
+        return normalize_path(raw) if self.pattern.fullmatch(raw) else None
 
     def handle_starttag(self, tag: str, attributes) -> None:
         attrs = dict(attributes)
         classes = (attrs.get("class") or "").split()
         if tag == "tr":
             require(self.row is None, "nested episode row")
-            recognized = (
+            legacy = (
                 self.provider == "aniworld.to"
                 and attrs.get("itemtype") == "http://schema.org/Episode"
-                or self.provider == "s.to"
-                and "episode-row" in classes
             )
-            if recognized:
+            if legacy or "episode-row" in classes:
                 self.row = {
                     "paths": set(),
                     "names": [],
                     "languages": set(),
                     "unknown": set(),
+                    "legacy": legacy,
                 }
+                self.chip_stack = []
                 click = re.fullmatch(
-                    r"window.location='([^']+)'", attrs.get("onclick") or ""
+                    r"window\.location\s*=\s*['\"]([^'\"]+)['\"]",
+                    attrs.get("onclick") or "",
                 )
-                if click and self.pattern.fullmatch(click[1]):
-                    self.row["paths"].add(normalize_path(click[1]))
+                if click:
+                    path = self.target(click[1])
+                    if path:
+                        self.row["paths"].add(path)
         if self.row is None:
             return
-        if tag == "a" and self.pattern.fullmatch(attrs.get("href") or ""):
-            self.row["paths"].add(normalize_path(attrs["href"]))
+        if tag == "a":
+            path = self.target(attrs.get("href") or "")
+            if path:
+                self.row["paths"].add(path)
+        if self.provider == "aniworld.to" and tag == "span":
+            kind = (
+                "dub"
+                if "lang-chip--dub" in classes
+                else "sub"
+                if "lang-chip--sub" in classes
+                else None
+            )
+            self.chip_stack.append(kind)
         if tag in ("strong", "span") and (
-            self.provider == "aniworld.to"
-            or {"episode-title-ger", "episode-title-eng"} & set(classes)
+            self.row["legacy"]
+            or {"episode-title-ger", "episode-title-eng"}.intersection(classes)
         ):
             self.capture = (tag, [])
-        code = None
         if self.provider == "aniworld.to" and tag == "img" and "flag" in classes:
             code = PurePosixPath(attrs.get("src") or "").name.lower()
-            language = {
-                "german.svg": "de-dub",
-                "japanese-german.svg": "de-sub",
-                "japanese-english.svg": "en-sub",
-            }.get(code)
+            language = LEGACY_FLAGS.get(code)
+        elif self.provider == "aniworld.to" and tag == "use" and self.chip_stack:
+            href = attrs.get("href") or attrs.get("xlink:href") or ""
+            flag = re.fullmatch(r"#icon-flag-([a-z-]+)", href)
+            if not flag:
+                return
+            chip = next((value for value in reversed(self.chip_stack) if value), None)
+            language = NEW_FLAGS.get((chip, flag[1]))
+            code = f"{chip or 'unknown'}:{flag[1]}"
         elif self.provider == "s.to" and tag == "svg" and "watch-language" in classes:
             flags = set(classes) & FLAGS.keys()
             code = ",".join(sorted(flags)) or "unknown"
@@ -78,6 +114,13 @@ class Rows(HTMLParser):
             self.capture[1].append(data)
 
     def handle_endtag(self, tag: str) -> None:
+        if (
+            self.provider == "aniworld.to"
+            and tag == "span"
+            and self.row is not None
+            and self.chip_stack
+        ):
+            self.chip_stack.pop()
         if self.capture and tag == self.capture[0]:
             name = " ".join("".join(self.capture[1]).split())
             require(len(name.encode()) <= 512, "row title overflow")
@@ -88,6 +131,7 @@ class Rows(HTMLParser):
             return
         row, self.row = self.row, None
         self.capture = None
+        self.chip_stack = []
         require(len(row["paths"]) <= 1, "conflicting row paths")
         if not row["paths"]:
             return
@@ -125,6 +169,7 @@ def parse_rows(body: bytes, provider: str, episode_pattern, page_path: str) -> t
         and not any(character in page_path for character in "\\?#"),
         "episode rows require a page path",
     )
+    page_path = canonical_path(page_path)
     parser = Rows(provider, episode_pattern)
     parser.feed(body.decode("utf-8"))
     parser.close()

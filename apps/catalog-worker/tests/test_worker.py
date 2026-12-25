@@ -367,3 +367,28 @@ def test_review_season_rolls_back_insert_when_followup_delete_fails(tmp_path):
         )
     finally:
         state.close()
+
+
+def test_new_listing_root_restarts_partial_traversal_without_erasing_titles(tmp_path):
+    from catalog_worker.listing import Links, Traversal
+
+    state = seed(tmp_path / "worker.sqlite")
+    try:
+        traversal = Traversal(state.db)
+        old_root = traversal.next_path("/animes-alphabet")
+        traversal.add(
+            old_root,
+            Page(
+                (Link("/anime/stream/staged", "Staged"),),
+                (),
+                0,
+                None,
+                ("/animes-alphabet/2",),
+            ),
+        )
+        assert traversal.next_path("/animes?by=alpha") == "/animes?by=alpha"
+        assert not len(Links(state.db))
+        assert state.db.execute("SELECT path FROM title").fetchone()[0] == TITLE
+        assert state.db.execute("SELECT count(*) FROM release").fetchone()[0] == 1
+    finally:
+        state.close()

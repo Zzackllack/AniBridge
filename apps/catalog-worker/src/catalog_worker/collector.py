@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl, urlsplit
 from catalog_core.diagnostics import reason
 from catalog_core.json_codec import require
 from catalog_core.providers.aniworld import EpisodeRow
+from catalog_core.providers.aniworld_paths import fetch_path
 from catalog_core.providers.recent import Change, Window, signal_path
 from catalog_core.providers.transport import AdmissionDeferred, Session
 from catalog_core.supervisor import run_child_async
@@ -261,7 +262,7 @@ class Collector:
             )
             starts += 1
 
-        target = urlsplit(path)
+        target = urlsplit(fetch_path(path) if state.provider == "aniworld.to" else path)
         options = {"query": dict(parse_qsl(target.query))} if target.query else {}
         result = await self.fetcher(
             config.providers[state.provider],

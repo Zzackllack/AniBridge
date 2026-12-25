@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
+
 from catalog_worker.collector import Collector
 from catalog_worker.config import LIMITS, Config
 from catalog_worker.state import State
@@ -17,17 +18,17 @@ pytestmark = pytest.mark.skipif(
     reason="private parser runtime requires Linux enforcement; native gate remains open",
 )
 NOW = 1800000000
-TITLE = "/anime/stream/example"
+TITLE = "/anime/example"
 
 
 @pytest.mark.parametrize("provider", ["aniworld.to", "s.to", "megakino"])
 def test_http_paging_failure_and_resume(tmp_path, provider):
     pages = {
-        "/animes-alphabet": (
+        "/animes?by=alpha": (
             200,
-            '<a href="/anime/stream/example">Example</a><a rel="next" href="/animes-alphabet/2">Next</a>',
+            '<a href="/anime/example">Example</a><a rel="next" href="/animes-alphabet/2">Next</a>',
         ),
-        "/animes-alphabet/2": (200, '<a href="/anime/stream/second">Second</a>'),
+        "/animes-alphabet/2": (200, '<a href="/anime/second">Second</a>'),
         TITLE: (200, f'<h1>Example</h1><a href="{TITLE}/staffel-1">Season</a>'),
         TITLE + "/staffel-1": (200, f'<a href="{TITLE}/staffel-1/episode-1">First</a>'),
         TITLE + "/staffel-1/episode-1": (
@@ -39,9 +40,9 @@ def test_http_paging_failure_and_resume(tmp_path, provider):
 
         def convert(value):
             return (
-                value.replace("/anime/stream/", "/serie/")
+                value.replace("/anime/", "/serie/")
                 .replace("/animes-alphabet/2", "/serien?by=alpha&amp;page=2")
-                .replace("/animes-alphabet", "/serien?by=alpha")
+                .replace("/animes?by=alpha", "/serien?by=alpha")
             )
 
         pages = {
@@ -170,7 +171,10 @@ def test_http_paging_failure_and_resume(tmp_path, provider):
                 ("title" if provider == "megakino" else "episode",),
             ).fetchone()
         )
-        pages[work["path"]] = (200, "cf-turnstile captcha-form")
+        pages[work["path"].replace("/anime/stream/", "/anime/")] = (
+            200,
+            "cf-turnstile captcha-form",
+        )
         with state.db:
             state.db.execute(
                 "UPDATE work SET due=0,checked_at=? WHERE path=?",

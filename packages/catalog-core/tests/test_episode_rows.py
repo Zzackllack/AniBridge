@@ -168,3 +168,14 @@ def test_per_link_aliases_share_the_h1_count_and_byte_bounds():
     assert len(page.links[0].aliases) == 100
     with pytest.raises(ContractError, match="invalid aliases"):
         ani_parse(alias_anchor(101), "detail", "/anime/stream/example")
+
+
+def test_sto_absolute_rows_require_the_provider_origin():
+    episode = "/serie/example/staffel-1/episode-1"
+    body = f"""<html><body><table>
+        <tr class="episode-row" onclick="window.location='https://s.to{episode}'"></tr>
+        <tr class="episode-row" onclick="window.location='https://s.to.invalid{episode}2'"></tr>
+        <tr class="episode-row" onclick="window.location='https://s.to@other.example{episode}3'"></tr>
+        </table></body></html>"""
+    page = sto_parse(body.encode(), "detail", "/serie/example")
+    assert [row.path for row in page.episodes] == [episode]
