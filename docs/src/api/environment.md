@@ -146,7 +146,7 @@ appears, use manual import or disable “Analyze video files” in Sonarr. See
 
 - `CATALOG_SITES` (default: `aniworld.to,s.to,megakino`)
 - `ANIWORLD_BASE_URL` (default: `https://aniworld.to`)
-- `ANIWORLD_ALPHABET_URL` (default: `https://aniworld.to/animes-alphabet`)
+- `ANIWORLD_ALPHABET_URL` (default: `https://aniworld.to/animes?by=alpha`)
 - `ANIWORLD_ALPHABET_HTML` (local fallback file)
 - `ANIWORLD_TITLES_REFRESH_HOURS` (TTL, default: `24`)
 - `STO_BASE_URL` (default: `https://serienstream.to`)

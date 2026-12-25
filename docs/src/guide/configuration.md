@@ -104,7 +104,7 @@ AniBridge-side fix planned in the near term for this class of issue. See [Issue 
 
 ## Provider & Language
 
-- `PROVIDER_ORDER`: comma-separated providers by priority (e.g., `VOE,Filemoon,Streamtape,...`)
+- `PROVIDER_ORDER`: comma-separated providers by priority (e.g., `VOE,Filemoon,Vidoza`). The legacy downloader skips Streamtape, LoadX and Luluvdo because `aniworld` 5.8.5 no longer ships their extractors.
 - Provider requests use verified TLS and bounded redirects. A recognized
   challenge returns an actionable verification-required error; AniBridge does
   not start Patchright/Chromium automatically.
@@ -117,7 +117,7 @@ AniBridge-side fix planned in the near term for this class of issue. See [Issue 
   Legacy mode uses order as search priority; query mode merges providers and
   sorts by discovery time.
 - `ANIWORLD_BASE_URL`: AniWorld base URL (default `https://aniworld.to`).
-- `ANIWORLD_ALPHABET_URL`: AniWorld alphabet page (default `https://aniworld.to/animes-alphabet`).
+- `ANIWORLD_ALPHABET_URL`: AniWorld alphabet page (default `https://aniworld.to/animes?by=alpha`).
 - `ANIWORLD_ALPHABET_HTML`: local AniWorld snapshot path (default `./data/aniworld-alphabeth.html`).
 - `ANIWORLD_TITLES_REFRESH_HOURS`: AniWorld index refresh cadence (default `24`).
 - `STO_BASE_URL`: Serienstream/s.to base URL (default `https://serienstream.to`).
@@ -198,7 +198,7 @@ STO_BASE_URL=https://serienstream.to
 MEGAKINO_BASE_URL=https://megakino1.to
 INDEXER_NAME="AniBridge Torznab"
 TORZNAB_RETURN_TEST_RESULT=true
-PROVIDER_ORDER=VOE,Filemoon,Streamtape,Vidmoly,Doodstream,LoadX,Luluvdo,Vidoza
+PROVIDER_ORDER=VOE,Byse,Filemoon,Vidmoly,Doodstream,Vidoza
 SOURCE_TAG=WEB
 RELEASE_GROUP=aniworld
 RELEASE_GROUP_STO=sto

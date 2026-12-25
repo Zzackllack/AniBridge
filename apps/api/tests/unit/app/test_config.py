@@ -68,6 +68,32 @@ def test_repo_root_defaults_anchor_local_data_paths() -> None:
     )
 
 
+def test_aniworld_alphabet_url_defaults_to_current_catalogue_page() -> None:
+    import os
+    import subprocess
+    import sys
+
+    program = (
+        "from loguru import logger; logger.remove()\n"
+        "import app.config as cfg\n"
+        "assert cfg.ANIWORLD_ALPHABET_URL == "
+        "'https://aniworld.to/animes?by=alpha'\n"
+    )
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"ANIWORLD_ALPHABET_URL", "ANIWORLD_BASE_URL"}
+    }
+    env["PYTHON_DOTENV_DISABLED"] = "1"
+    subprocess.run(
+        [sys.executable, "-c", program],
+        env=env,
+        check=True,
+        capture_output=True,
+        timeout=10,
+    )
+
+
 def test_max_concurrency_floor(monkeypatch):
     monkeypatch.setenv("MAX_CONCURRENCY", "0")
     import importlib
