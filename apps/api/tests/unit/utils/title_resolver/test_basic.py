@@ -41,5 +41,7 @@ def test_aniworld_slug_pattern_accepts_both_route_styles():
     assert _extract_slug("https://aniworld.to/anime/naruto/staffel-1") == "naruto"
     assert _extract_slug("/anime/stream/naruto") == "naruto"
     assert _extract_slug("/anime/stream/naruto/staffel-1/episode-2") == "naruto"
+    assert _extract_slug("/anime/stream/stream") == "stream"
     assert _extract_slug("/anime/stream") is None
+    assert _extract_slug("/anime/stream/") is None
     assert _extract_slug("/animes?by=alpha") is None

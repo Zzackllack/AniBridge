@@ -7,7 +7,7 @@ from app.providers.base import CatalogProvider
 
 # Series links are /anime/<slug> since AniWorld's redesign (December 2026);
 # /anime/stream/<slug> is still accepted for saved index HTML files.
-ANIWORLD_SLUG_PATTERN = re.compile(r"/anime/(?:stream/)?(?!stream(?:[/?#]|$))([^/?#]+)")
+ANIWORLD_SLUG_PATTERN = re.compile(r"/anime/(?:stream/|(?!stream(?:[/?#]|$)))([^/?#]+)")
 
 
 def _build_provider() -> CatalogProvider:
