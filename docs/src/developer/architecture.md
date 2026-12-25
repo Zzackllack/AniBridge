@@ -226,14 +226,14 @@ The resolver accepts a candidate when score `>= 3.5`.
 
 ## AniWorld Specials Mapping (Alias vs Source Episode)
 
-AniWorld specials (`/filme/film-N`) can diverge from Sonarr numbering. AniBridge maps:
+AniWorld specials (season 0, `/anime/<slug>/staffel-0/episode-N`; `/filme/film-N` before the redesign) can diverge from Sonarr numbering. AniBridge maps:
 
 - source episode: what AniWorld actually hosts
 - alias episode: what Sonarr expects for import parsing
 
 ```mermaid
 flowchart TD
-  A["Need special mapping?"] --> B["Fetch AniWorld /filme entries"]
+  A["Need special mapping?"] --> B["Fetch AniWorld season 0 entries"]
   B --> C["Resolve TVDB ID from hints/query via SkyHook"]
   C --> D["Fetch SkyHook show payload + episodes"]
   D --> E["Pick metadata episode<br/>(query or requested S/E)"]

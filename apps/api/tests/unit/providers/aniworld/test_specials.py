@@ -32,6 +32,59 @@ def test_parse_filme_entries_extracts_season_zero_rows() -> None:
     assert "Part 3" in entries[0].tags
 
 
+def test_parse_filme_entries_reads_redesigned_season_zero_page() -> None:
+    """Since the redesign, film rows link via onclick to /staffel-0/episode-N."""
+    html = """
+    <a href="/anime/naruto/staffel-0/episode-1" class="btn series-play-btn">Film 1</a>
+    <table class="table episode-table">
+      <tbody>
+        <tr class="episode-row " onclick="window.location='/anime/naruto/staffel-0/episode-2'">
+          <th scope="row" class="episode-number-cell">2</th>
+          <td class="fw-medium episode-title-cell">
+            <strong class="d-block episode-title-ger" title="Naruto Film">Naruto Film</strong>
+            <span class="episode-title-eng">Ninja Clash in the Land of Snow [Movie]</span>
+          </td>
+        </tr>
+        <tr class="episode-row " onclick="window.location='/anime/naruto/staffel-0/episode-1'">
+          <th scope="row" class="episode-number-cell">1</th>
+          <td class="fw-medium episode-title-cell">
+            <strong class="d-block episode-title-ger" title=""></strong>
+            <span class="episode-title-eng">Hidden Leaf Village Grand Sports Festival! [OVA]</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    """
+    entries = parse_filme_entries(html)
+    assert [entry.film_index for entry in entries] == [1, 2]
+    assert entries[0].href == "/anime/naruto/staffel-0/episode-1"
+    assert entries[0].title_de == ""
+    assert entries[0].title_alt == "Hidden Leaf Village Grand Sports Festival! [OVA]"
+    assert entries[0].tags == ("OVA",)
+    assert entries[0].episode_id is None
+    assert entries[1].title_de == "Naruto Film"
+    assert entries[1].tags == ("Movie",)
+
+
+def test_fetch_filme_entries_requests_the_season_zero_page(monkeypatch) -> None:
+    requested: list[str] = []
+
+    class DummyResponse:
+        status_code = 200
+        text = ""
+
+        def raise_for_status(self) -> None:
+            return None
+
+    def _get(url, timeout):
+        requested.append(url)
+        return DummyResponse()
+
+    monkeypatch.setattr("app.providers.aniworld.specials.http_get", _get)
+    assert fetch_filme_entries("season-zero-url-test") == []
+    assert requested == ["https://aniworld.to/anime/season-zero-url-test/staffel-0"]
+
+
 def test_resolve_special_mapping_from_query_uses_metadata_alias(monkeypatch) -> None:
     entries = [
         AniworldSpecialEntry(
