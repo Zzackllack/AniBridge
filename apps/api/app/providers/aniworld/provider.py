@@ -5,7 +5,9 @@ from functools import lru_cache
 
 from app.providers.base import CatalogProvider
 
-_ANIWORLD_SLUG_PATTERN = re.compile(r"/anime/stream/([^/?#]+)")
+# Series links are /anime/<slug> since AniWorld's redesign (December 2026);
+# /anime/stream/<slug> is still accepted for saved index HTML files.
+ANIWORLD_SLUG_PATTERN = re.compile(r"/anime/(?:stream/)?(?!stream(?:[/?#]|$))([^/?#]+)")
 
 
 def _build_provider() -> CatalogProvider:
@@ -24,7 +26,7 @@ def _build_provider() -> CatalogProvider:
 
     return CatalogProvider(
         key="aniworld.to",
-        slug_pattern=_ANIWORLD_SLUG_PATTERN,
+        slug_pattern=ANIWORLD_SLUG_PATTERN,
         base_url=ANIWORLD_BASE_URL,
         alphabet_url=ANIWORLD_ALPHABET_URL,
         alphabet_html=ANIWORLD_ALPHABET_HTML,
