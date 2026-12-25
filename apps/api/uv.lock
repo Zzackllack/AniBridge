@@ -85,7 +85,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.13.0" },
-    { name = "aniworld", specifier = "==5.7.0" },
+    { name = "aniworld", specifier = "==5.8.5" },
     { name = "anyio", specifier = ">=4.10.0" },
     { name = "beautifulsoup4", specifier = ">=4.13.5" },
     { name = "bs4", specifier = ">=0.0.2" },
@@ -138,7 +138,7 @@ requires-dist = [
 
 [[package]]
 name = "aniworld"
-version = "5.7.0"
+version = "5.8.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
@@ -154,9 +154,9 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "waitress" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/20/20/200b0be4050a079e6fdc1fa6ea3cce3b3084e7f3f1d99a7036ef61ecdfbb/aniworld-5.7.0.tar.gz", hash = "sha256:7b806f8a35f17f5af8efb35b2523244a09013bb242daa761143429a6d5592630", size = 1722871, upload-time = "2026-11-28T01:18:46.558Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c6/76/dbbe1cd4af12a4fb4a8d4e07ae57aed7541c3e113c8cca643a91931271bc/aniworld-5.8.5.tar.gz", hash = "sha256:c3efa575238dd7cab67163bfa7a6818762ba747dd765f34210b67965c3065fc2", size = 1762057, upload-time = "2026-12-19T23:17:12.067Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/a4/8e4bd59c850a80b41db4bb1eb5856e9f4ca50deea7926d582d6482200c7c/aniworld-5.7.0-py3-none-any.whl", hash = "sha256:14cfe75abc5fc286b1ab357cfb505b8a1e44bf94d4c69490c87c13da4ac16eb6", size = 1607846, upload-time = "2026-11-28T01:18:44.878Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/a0/c9a4c13a844118ad6101a0a4a5121498f34db792e679396c47bd940d996b/aniworld-5.8.5-py3-none-any.whl", hash = "sha256:e9a0c5585e62f73ab137cb1d633b6b1fa15a971cc4d3cad33c67a7b6d6a0f065", size = 1614939, upload-time = "2026-12-19T23:17:10.219Z" },
 ]
 
 [[package]]
