@@ -72,6 +72,11 @@ uses an official anonymous read-only endpoint without user-entered catalog
 credentials; that client/service path is not implemented or deployed. See
 [the target boundary](../specs/020-catalog-query-api-evaluation/PUBLIC_SERVICE.md).
 
+AniWorld uses `/anime/<slug>` and season zero for network requests. Keep
+`/anime/stream/<slug>` and `/filme/film-N` as stored anchors. Title and episode
+IDs, mappings and existing grabs depend on those paths. Convert at the provider
+boundary with `catalog_core.providers.aniworld_paths`.
+
 The October 14 worker follow-up keeps acquisition and local correspondence
 separate: private v5 descriptors/IDs/fingerprints and durable admission support
 verified cross-provider evidence reuse, while each provider retains its own

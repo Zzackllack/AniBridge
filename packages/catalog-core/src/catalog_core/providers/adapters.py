@@ -1,6 +1,7 @@
 """Explicit provider dispatch. Public identity paths remain provider-native."""
 
 from catalog_core.json_codec import require
+from catalog_core.providers import aniworld_paths
 
 
 def adapter(provider: str):
@@ -19,7 +20,7 @@ def adapter(provider: str):
 def listing_path(provider: str) -> str:
     adapter(provider)
     return {
-        "aniworld.to": "/animes-alphabet",
+        "aniworld.to": aniworld_paths.LISTING,
         "s.to": "/serien?by=alpha",
         "megakino": "/sitemap.xml",
         "filmo.to": "/movies",

@@ -192,6 +192,8 @@ def _provider_query(path: str, query: dict[str, str]) -> bool:
             and query["page"].isdecimal()
             and 1 <= int(query["page"]) <= 10000
         )
+    if path == "/animes":
+        return query == {"by": "alpha"}
     if path == "/serien":
         return bool(
             query.get("by") == "alpha"
