@@ -62,6 +62,13 @@ automatic mirror or raw-IP fallback. If Serienstream returns a CAPTCHA or
 Turnstile document, the request fails with a verification-required error;
 interactive browser solving is not part of the default runtime.
 
+Serienstream currently answers its hoster redirect links (`/r?t=…`) with a
+verification gate instead of the video host. AniBridge reports these
+downloads as verification-required rather than as a missing video source.
+The same applies when VOE serves a DDoS-Guard challenge page. Until browser
+challenge handling exists, S.to downloads that hit the gate fail with that
+error.
+
 ## Configuration
 
 Common environment variables:
