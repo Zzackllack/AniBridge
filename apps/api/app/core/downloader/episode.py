@@ -3,8 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 from typing import Any, Optional, Protocol
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
+from catalog_core.providers.aniworld_paths import canonical_path
 from loguru import logger
 
 from app.config import (
@@ -247,7 +248,10 @@ def _extract_slug_from_link(link: str, site: str) -> str:
         ValueError: If the URL does not match the expected site-specific
             structure.
     """
-    parts = [part for part in urlparse(link).path.split("/") if part]
+    path = urlparse(link).path
+    if site == "aniworld.to":
+        path = canonical_path(path)
+    parts = [part for part in path.split("/") if part]
     if site == "s.to":
         if "serie" in parts:
             idx = parts.index("serie")
@@ -275,7 +279,10 @@ def _extract_season_episode_from_link(link: str, site: str) -> tuple[int, int]:
     Raises:
         ValueError: If season/episode markers cannot be parsed from the URL.
     """
-    parts = [part for part in urlparse(link).path.split("/") if part]
+    path = urlparse(link).path
+    if site == "aniworld.to":
+        path = canonical_path(path)
+    parts = [part for part in path.split("/") if part]
     if site == "aniworld.to" and "filme" in parts:
         film_part = parts[-1]
         if film_part.startswith("film-"):
@@ -433,6 +440,19 @@ class EpisodeCompat:
             ValueError: If the provider is not available for the language/site, no redirect URL is present,
                         the provider extractor is not implemented, or direct-link resolution fails.
         """
+        host = get_host(provider_name)
+        if host is None:
+            raise ProviderUnavailableError(
+                f"The video host '{provider_name}' is not implemented.",
+                stage="video host selection",
+            )
+        if not host.is_available():
+            raise ProviderUnavailableError(
+                f"The video host '{provider_name}' is not supported by the "
+                "installed aniworld package.",
+                stage="video host selection",
+            )
+
         backend_language = self._normalize_language_for_backend(language)
         redirect_url = self._get_provider_redirect_url(backend_language, provider_name)
 
@@ -444,13 +464,6 @@ class EpisodeCompat:
             )
 
         from niquests import RequestException, Timeout  # type: ignore
-
-        host = get_host(provider_name)
-        if host is None:
-            raise ProviderUnavailableError(
-                f"The video host '{provider_name}' is not implemented.",
-                stage="video host selection",
-            )
 
         try:
             return _get_direct_link_with_retries(
@@ -530,11 +543,21 @@ def build_episode(
         # Persist identity as s.to while ensuring requests stay on the configured
         # operator-selected origin, even when a caller supplied an old mirror URL.
         resolved_link = _build_episode_link(site, slug, season, episode)
+    elif site == "aniworld.to":
+        # Keep stored/download coordinates on the canonical legacy anchor even
+        # when a caller supplied the current /anime/<slug>/... URL.
+        parsed = urlparse(resolved_link)
+        resolved_link = urlunparse(parsed._replace(path=canonical_path(parsed.path)))
 
     if site == "aniworld.to":
-        from aniworld.models import AniworldEpisode  # type: ignore
+        from aniworld.models import AniworldEpisode
 
-        backend = AniworldEpisode(url=resolved_link)
+        if "_" in slug:
+            from app.providers.aniworld.episode import UnderscoreSlugEpisode
+
+            backend = UnderscoreSlugEpisode(url=resolved_link)
+        else:
+            backend = AniworldEpisode(url=resolved_link)
     elif site == "s.to":
         from app.core.downloader.sto_source import SerienstreamSource
 

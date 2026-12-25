@@ -8,6 +8,51 @@ from app.providers.aniworld.specials import (
 )
 
 
+def test_parse_filme_entries_extracts_current_staffel_zero_markup() -> None:
+    html = """
+    <table class="table episode-table">
+      <tbody>
+        <tr class="episode-row"
+            onclick="window.location='/anime/naruto/staffel-0/episode-1'">
+          <th scope="row" class="episode-number-cell">1</th>
+          <td class="fw-medium episode-title-cell">
+            <strong class="d-block episode-title-ger" title=""></strong>
+            <span class="text-white-50 episode-title-eng"
+                  title="Hidden Leaf Village Grand Sports Festival! [OVA]">
+              Hidden Leaf Village Grand Sports Festival! [OVA]
+            </span>
+          </td>
+        </tr>
+        <tr class="episode-row"
+            onclick="window.location='/anime/naruto/staffel-0/episode-2'">
+          <th scope="row" class="episode-number-cell">2</th>
+          <td class="fw-medium episode-title-cell">
+            <strong class="d-block episode-title-ger"
+                    title="Geheimmission im Land des ewigen Schnees">
+              Geheimmission im Land des ewigen Schnees
+            </strong>
+            <span class="text-white-50 episode-title-eng"
+                  title="Ninja Clash in the Land of Snow [Movie]">
+              Ninja Clash in the Land of Snow [Movie]
+            </span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    """
+    entries = parse_filme_entries(html)
+    assert len(entries) == 2
+    assert entries[0].film_index == 1
+    assert entries[0].href == "/anime/stream/naruto/filme/film-1"
+    assert entries[0].title_de == ""
+    assert entries[0].title_alt == "Hidden Leaf Village Grand Sports Festival! [OVA]"
+    assert entries[0].tags == ("OVA",)
+    assert entries[1].film_index == 2
+    assert entries[1].title_de == "Geheimmission im Land des ewigen Schnees"
+    assert entries[1].title_alt == "Ninja Clash in the Land of Snow [Movie]"
+    assert entries[1].tags == ("Movie",)
+
+
 def test_parse_filme_entries_extracts_season_zero_rows() -> None:
     html = """
     <table>
@@ -124,6 +169,40 @@ def test_resolve_special_mapping_from_episode_request_maps_requested_alias(
     assert mapping.source_episode == 4
     assert mapping.alias_season == 0
     assert mapping.alias_episode == 5
+
+
+def test_fetch_filme_entries_uses_staffel_zero_route(monkeypatch) -> None:
+    requested: list[str] = []
+
+    class DummyResponse:
+        status_code = 200
+        text = """
+        <table><tbody>
+          <tr onclick="window.location='/anime/naruto/staffel-0/episode-2'">
+            <td class="episode-title-cell">
+              <strong class="episode-title-ger">Film</strong>
+              <span class="episode-title-eng">Movie [Movie]</span>
+            </td>
+          </tr>
+        </tbody></table>
+        """
+
+        def raise_for_status(self) -> None:
+            return None
+
+    def _http_get(url: str, *, timeout: float):
+        del timeout
+        requested.append(url)
+        return DummyResponse()
+
+    monkeypatch.setattr("app.providers.aniworld.specials.http_get", _http_get)
+    entries = fetch_filme_entries(
+        "naruto",
+        base_url="https://aniworld.example",
+    )
+
+    assert requested == ["https://aniworld.example/anime/naruto/staffel-0"]
+    assert [entry.film_index for entry in entries] == [2]
 
 
 def test_fetch_filme_entries_returns_empty_list_on_404(monkeypatch) -> None:
