@@ -87,7 +87,7 @@ AniBridge-side fix planned in the near term for this class of issue. See [Issue 
 
 - `CATALOG_SITES`: enabled catalogues (default `aniworld.to,s.to,megakino`). Order controls search priority.
 - `ANIWORLD_BASE_URL`: AniWorld base URL (default `https://aniworld.to`).
-- `ANIWORLD_ALPHABET_URL`: AniWorld alphabet page (default `https://aniworld.to/animes-alphabet`).
+- `ANIWORLD_ALPHABET_URL`: AniWorld alphabet page (default `https://aniworld.to/animes?by=alpha`).
 - `ANIWORLD_ALPHABET_HTML`: local AniWorld snapshot path (default `./data/aniworld-alphabeth.html`).
 - `ANIWORLD_TITLES_REFRESH_HOURS`: AniWorld index refresh cadence (default `24`).
 - `STO_BASE_URL`: Serienstream/s.to base URL (default `https://s.to`).

@@ -20,7 +20,11 @@ from app.config import (
 )
 from app.utils.http_client import get as http_get
 
-_FILM_PATH_RE = re.compile(r"/filme/film-(\d+)")
+# Films are /anime/<slug>/staffel-0/episode-<n> since AniWorld's redesign
+# (December 2026), and were /anime/stream/<slug>/filme/film-<n> before it.
+_FILM_PATH_RE = re.compile(r"/(?:filme/film|staffel-0/episode)-(\d+)")
+# Redesigned episode rows link through an onclick handler, not an anchor.
+_ROW_ONCLICK_URL_RE = re.compile(r"""window\.location\s*=\s*['"]([^'"]+)['"]""")
 _PART_NUMBER_RE = re.compile(r"\b(?:part|teil)\s*(\d+)\b", re.IGNORECASE)
 
 _DEFAULT_TIMEOUT_SECONDS = max(1.0, float(SPECIALS_METADATA_TIMEOUT_SECONDS))
@@ -232,34 +236,50 @@ def _title_score(left: str, right: str) -> float:
     return max(0.0, min(1.0, score))
 
 
+def _film_rows(soup: BeautifulSoup) -> List[Any]:
+    """Return the season 0 table rows of either page layout."""
+    season_zero = soup.find("tbody", id="season0")
+    if season_zero is not None:
+        return season_zero.find_all("tr")
+    return soup.find_all("tr", class_="episode-row")
+
+
+def _film_href(row: Any) -> str:
+    """Return a row's film link, from its anchor or its onclick handler."""
+    link_tag = row.find("a", href=_FILM_PATH_RE)
+    if link_tag is not None:
+        return str(link_tag.get("href") or "").strip()
+    match = _ROW_ONCLICK_URL_RE.search(str(row.get("onclick") or ""))
+    return match.group(1).strip() if match else ""
+
+
 def parse_filme_entries(html_text: str) -> List[AniworldSpecialEntry]:
     """
-    Parse AniWorld "filme" HTML and extract special entries from the season 0 table.
+    Parse AniWorld's season 0 ("Filme") HTML and extract its special entries.
+
+    Supports the redesigned page (``tr.episode-row`` rows linking to
+    ``/staffel-0/episode-<n>``) and the earlier one (``tbody#season0`` rows
+    linking to ``/filme/film-<n>``).
 
     Parameters:
-        html_text (str): HTML content of an AniWorld "filme" page.
+        html_text (str): HTML content of an AniWorld season 0 page.
 
     Returns:
-        list[AniworldSpecialEntry]: A list of AniworldSpecialEntry objects extracted from the season 0 table, sorted by film_index. If the season 0 table is absent, returns an empty list.
+        list[AniworldSpecialEntry]: The season 0 entries, sorted by film_index. Empty if the page has no season 0 table.
     """
     soup = BeautifulSoup(html_text, "html.parser")
-    season_zero = soup.find("tbody", id="season0")
-    if season_zero is None:
-        return []
 
     entries: List[AniworldSpecialEntry] = []
-    for row in season_zero.find_all("tr"):
-        link_tag = row.find("a", href=_FILM_PATH_RE)
-        if link_tag is None:
-            continue
-
-        href = str(link_tag.get("href") or "").strip()
+    for row in _film_rows(soup):
+        href = _film_href(row)
         film_match = _FILM_PATH_RE.search(href)
         if film_match is None:
             continue
         film_index = int(film_match.group(1))
 
-        title_td = row.find("td", class_="seasonEpisodeTitle")
+        title_td = row.find("td", class_="seasonEpisodeTitle") or row.find(
+            "td", class_="episode-title-cell"
+        )
         title_de = ""
         title_alt = ""
         if title_td is not None:
@@ -357,7 +377,7 @@ def fetch_filme_entries(
     if cached is not None:
         return cached
 
-    url = f"{base_url.rstrip('/')}/anime/stream/{slug}/filme"
+    url = f"{base_url.rstrip('/')}/anime/{slug}/staffel-0"
     response = http_get(url, timeout=timeout_seconds)
     if response.status_code == 404:
         _set_cached_entries(slug, [])
