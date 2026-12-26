@@ -80,6 +80,7 @@ def test_fetch_filme_entries_requests_the_season_zero_page(monkeypatch) -> None:
         requested.append(url)
         return DummyResponse()
 
+    monkeypatch.setattr("app.providers.aniworld.specials._ANIWORLD_SPECIALS_CACHE", {})
     monkeypatch.setattr("app.providers.aniworld.specials.http_get", _get)
     assert fetch_filme_entries("season-zero-url-test") == []
     assert requested == ["https://aniworld.to/anime/season-zero-url-test/staffel-0"]
