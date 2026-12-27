@@ -11,7 +11,7 @@ from uuid import uuid4
 from contextlib import closing
 import httpx
 import pytest
-from catalog_core import artifact, fixtures, magnet, schema
+from catalog_core import artifact, fixtures, identity, magnet, schema
 from catalog_core.query_client import Cache, Client
 
 from app.catalog.jobs import Jobs
@@ -272,6 +272,10 @@ def test_production_torznab_route_and_explicit_outage(tmp_path):
                 "/torznab/api", params={"t": "tvsearch", "tvdbid": "99999"}
             )
             assert missing.status_code == 503 and b'code="900"' in missing.content
+            # The expired title/native entries were positive. Once the local
+            # year filter removes every row they cannot prove an empty result.
+            filtered = await http.get("/torznab/api", params={**params, "year": "1901"})
+            assert filtered.status_code == 503 and b'code="900"' in filtered.content
             assert (
                 await http.get("/torznab/api", params={"t": "caps"})
             ).status_code == 200
@@ -381,5 +385,106 @@ def test_tmdb_request_uses_tmdb_episode_coordinates(tmp_path):
         )
         assert all((r["native_season"], r["native_episode"]) == (1, 2) for r in rows)
         await client.close()
+
+    asyncio.run(run())
+
+
+def test_query_keeps_matching_alias_when_publication_has_over_32(tmp_path):
+    client, search, _, root = setup(tmp_path)
+    with closing(sqlite3.connect(root / "fixture.sqlite")) as db, db:
+        title_id = db.execute("SELECT title_id FROM title LIMIT 1").fetchone()[0]
+        db.executemany(
+            "INSERT INTO alias VALUES(?,?,?)",
+            [(title_id, f"earlier {i:03}", f"Earlier {i:03}") for i in range(99)]
+            + [(title_id, "zzz matching alias", "ZZZ Matching Alias")],
+        )
+    publish_fixture(root, json.loads((root / "current.json").read_text()))
+
+    async def run():
+        try:
+            rows, total, _ = await search.search(
+                {"t": "search", "q": "ZZZ Matching Alias"}, now=NOW
+            )
+            assert len(rows) == total == 4
+            assert {row["title_id"] for row in rows} == {title_id}
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_recent_uses_published_id_if_local_target_moves_to_an_older_title(tmp_path):
+    client, search, database, root = setup(tmp_path)
+    insert_override(database, root, "title", ("999", None, None))
+    path = "/anime/stream/older-title"
+    title_id = identity.title_id("aniworld.to", path)
+    entity_path = f"{path}/staffel-1/episode-1"
+    entity_id = identity.entity_id("aniworld.to", entity_path)
+    seen = NOW - 31 * 86400
+    with closing(sqlite3.connect(root / "fixture.sqlite")) as db, db:
+        db.execute(
+            "INSERT INTO title VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                title_id,
+                path,
+                "older-title",
+                "Older Title",
+                "older title",
+                "series",
+                2000,
+                path,
+                seen,
+                "complete",
+            ),
+        )
+        db.execute(
+            "INSERT INTO entity VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                entity_id,
+                title_id,
+                entity_path,
+                "episode",
+                1,
+                1,
+                None,
+                entity_path,
+                seen,
+            ),
+        )
+        db.execute(
+            "INSERT INTO release VALUES(?,?,?,?,?)",
+            (
+                identity.release_id("aniworld.to", entity_id, "de-dub"),
+                entity_id,
+                "de-dub",
+                seen,
+                seen,
+            ),
+        )
+        db.execute(
+            "INSERT INTO canonical_title VALUES(?,?,?,?,?,?,?)",
+            (
+                identity.mapping_id("aniworld.to", title_id, "tvdb", "999"),
+                title_id,
+                "tvdb",
+                "999",
+                "synthetic-v1",
+                "reviewed",
+                NOW,
+            ),
+        )
+    metadata = json.loads((root / "current.json").read_text())
+    metadata["counts"]["release"] += 1
+    publish_fixture(root, metadata)
+
+    async def run():
+        try:
+            rows, total, _ = await search.search({"t": "tvsearch"}, now=NOW)
+            assert len(rows) == total == 4
+            assert {row["external_id"] for row in rows} == {"123"}
+            assert {(row["season"], row["episode"]) for row in rows} == {(0, 1)}
+            assert client.requests == 2
+        finally:
+            await client.close()
 
     asyncio.run(run())

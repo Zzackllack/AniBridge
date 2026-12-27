@@ -21,6 +21,26 @@ _FILMO_KNOWN_AUDIO_LANGUAGES = (
     frozenset(filmo_parser.LANGUAGES.values()) - {"und"}
 ) | {"mul"}
 _FILMO_SELECTABLE_HOSTS = frozenset({"VOE", "Byse"})
+_MAX_ASSIGNMENT_LOOKUPS = 8
+
+
+def collector_categories(
+    provider: str, parsed: query.Query, anime_category: int, movie_category: int
+) -> set[int]:
+    """Translate configured RSS categories to the worker's fixed categories."""
+    categories = {}
+    if parsed.mode != "movie" and provider != "filmo.to":
+        if provider == "aniworld.to":
+            categories[5070] = anime_category
+        else:
+            categories[5000] = 5000
+    if parsed.mode != "tvsearch" and provider in {"megakino", "filmo.to"}:
+        categories[2000] = movie_category
+    return {
+        code
+        for code, category in categories.items()
+        if parsed.categories is None or category in parsed.categories
+    }
 
 
 def filmo_audio_languages(
@@ -235,10 +255,15 @@ class Search:
         directory: Path,
         provider: str = "aniworld.to",
         supported_hosts: tuple[str, ...] | None = None,
+        *,
+        request_slots: asyncio.Semaphore | None = None,
     ) -> None:
         self.client, self.database, self.directory = client, database, directory
         self.active = 0
         self.provider = provider
+        self.request_slots = (
+            request_slots if request_slots is not None else asyncio.Semaphore(2)
+        )
         self.offer_hosts = (
             _FILMO_SELECTABLE_HOSTS
             if supported_hosts is None
@@ -267,39 +292,49 @@ class Search:
                 == body["target"]["external_id"]
             ):
                 selected.add(body["title_id"])
+        assignments = await self.assignment_titles(
+            parsed, [body for body in bodies if body["title_id"] in selected], results
+        )
+        for response in assignments:
+            selected.update(title.title_id for title in response.titles)
+        require(len(selected) <= 200, "query_too_broad")
+        return selected
+
+    async def assignment_titles(
+        self, parsed: query.Query, corrections: list[dict], results: list[Result]
+    ) -> list[Response]:
         targets = {
             (body["target"]["namespace"], body["target"]["external_id"])
-            for body in bodies
-            if body["title_id"] in selected
+            for body in corrections
         }
-        require(len(targets) <= 8, "query_too_broad")
+        require(len(targets) <= _MAX_ASSIGNMENT_LOOKUPS, "query_too_broad")
         # Look up target IDs normally to detect published assignment conflicts.
         # No reason, fingerprint, corrected coordinates or override body is sent.
+        assignments = []
         for namespace, value in sorted(targets):
+            if parsed.ids.get(namespace) == value:
+                # The initial discovery already includes every match for this ID.
+                continue
             key = {
                 "tvdb": "tvdbid",
                 "tmdb-tv": "tmdbid",
                 "tmdb-movie": "tmdbid",
                 "imdb": "imdbid",
             }[namespace]
-            response = await self.fetch(
-                Request(
-                    operation="titles",
-                    params={
-                        "t": "movie" if namespace == "tmdb-movie" else parsed.mode,
-                        key: value,
-                    },
-                ),
-                results,
+            mode = "movie" if namespace == "tmdb-movie" else "search"
+            assignments.append(
+                await self.fetch(
+                    Request(operation="titles", params={"t": mode, key: value}),
+                    results,
+                )
             )
-            selected.update(title.title_id for title in response.titles)
-        require(len(selected) <= 200, "query_too_broad")
-        return selected
+        return assignments
 
     async def fetch(self, request: Request, results: list[Result]) -> Response:
         request = request.model_copy(update={"provider": self.provider})
         require(len(dumps(request.wire())) <= 16384, "query_too_broad")
-        result = await self.client.fetch(request)
+        async with self.request_slots:
+            result = await self.client.fetch(request)
         results.append(result)
         return result.response
 
@@ -311,6 +346,7 @@ class Search:
         modes: tuple[str, ...],
         languages: dict[str, set[str]] | None,
         results: list[Result],
+        recent_categories: set[int] | None,
     ) -> list[Response]:
         filmo_languages = (
             filmo_audio_languages(languages) if self.provider == "filmo.to" else None
@@ -321,9 +357,13 @@ class Search:
             remote = {
                 key: value
                 for key, value in params.items()
-                if key in {"t", "maxage", "year", "cat"}
+                if key in {"t", "maxage", "year"}
             }
             remote.setdefault("t", parsed.mode)
+            if recent_categories is not None:
+                remote["cat"] = ",".join(
+                    str(code) for code in sorted(recent_categories)
+                )
             request = Request(
                 operation="recent",
                 provider=self.provider,
@@ -353,11 +393,25 @@ class Search:
                 pages.append(batch)
                 if offset + len(batch.rows) >= batch.total:
                     break
+            if local:
+                title_ids = {row.title_id for page in pages for row in page.rows}
+                entity_ids = {row.entity_id for page in pages for row in page.rows}
+                # A published reassignment may be outside the RSS window. Pull
+                # title metadata without extending the page or changing totals.
+                corrections = [
+                    json.loads(row["body"])
+                    for row in local
+                    if row["title_id"] in title_ids
+                    and (row["entity_id"] is None or row["entity_id"] in entity_ids)
+                ]
+                pages.extend(await self.assignment_titles(parsed, corrections, results))
             return pages
         selected = await self.candidates(params, parsed, local, results)
+        # Discovery carries the matched alias within the wire limit. Materialize
+        # those titles before native pages, whose aliases have no text filter.
+        batches = [result.response for result in results]
         if not selected:
-            return [results[0].response]
-        batches = []
+            return batches
         for offset in range(0, 2000, 500):
             batch = await self.fetch(
                 Request(
@@ -443,13 +497,6 @@ class Search:
             # projected set is not a global row set. The provider total is global
             # for the same filters, and every release is projected once per mode.
             total = batches[0].total * len(modes)
-            if parsed.categories is not None and not parsed.categories.intersection(
-                {
-                    anime_category if self.provider == "aniworld.to" else 5000,
-                    movie_category,
-                }
-            ):
-                rows, total = [], 0
             start = parsed.offset % len(modes)
             rows = rows[start : start + parsed.limit]
         return rows, total, headers
@@ -471,6 +518,11 @@ class Search:
         try:
             async with asyncio.timeout(15):
                 parsed = query.parse(params)
+                categories = collector_categories(
+                    self.provider, parsed, anime_category, movie_category
+                )
+                if not categories:
+                    return [], 0, {}
                 if self.provider == "filmo.to" and (
                     not self.offer_hosts or not filmo_audio_languages(languages)
                 ):
@@ -481,7 +533,13 @@ class Search:
                 for attempt in range(2):
                     results: list[Result] = []
                     batches = await self.batches(
-                        params, parsed, local, modes, languages, results
+                        params,
+                        parsed,
+                        local,
+                        modes,
+                        languages,
+                        results,
+                        categories if parsed.categories is not None else None,
                     )
                     if (
                         len(
@@ -512,6 +570,10 @@ class Search:
                     ):
                         headers["X-AniBridge-Mapping"] = "unresolved"
                     if stale:
+                        # The cached upstream batch may contain rows that fail
+                        # local filters or land outside the requested window.
+                        if not rows:
+                            raise Unavailable("catalog_unavailable")
                         headers.update(
                             {
                                 "X-AniBridge-Catalog-Stale": "true",

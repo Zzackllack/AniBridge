@@ -9,6 +9,7 @@ import pytest
 from app.catalog.query_providers import ProviderSearch
 from catalog_core import fixtures, identity, schema
 from catalog_core.compact import Writer
+from catalog_core.query_client import Unavailable
 from test_query_local import NOW, insert_override, publish_fixture, setup
 
 
@@ -198,8 +199,6 @@ def test_paged_merge_requests_the_full_window_from_every_provider():
 
 
 def test_empty_sibling_does_not_hide_provider_outage(tmp_path):
-    from catalog_core.query_client import Unavailable
-
     client, _, database, root = setup(tmp_path)
     search = ProviderSearch(client, database, tmp_path, ("aniworld.to", "s.to"))
 
@@ -209,3 +208,93 @@ def test_empty_sibling_does_not_hide_provider_outage(tmp_path):
         await client.close()
 
     asyncio.run(run())
+
+
+def test_recent_uses_local_categories_with_worker_defaults(tmp_path):
+    client, _, database, root = setup(tmp_path)
+    movie_root = root / "megakino"
+    _, metadata, _, _ = fixtures.build(
+        movie_root, provider="megakino", movie=True, now=NOW
+    )
+    publish_fixture(movie_root, metadata)
+    search = ProviderSearch(client, database, tmp_path, ("aniworld.to", "megakino"))
+
+    async def run():
+        try:
+            rows, total, _ = await search.search(
+                {"t": "search", "cat": "5090,2090", "offset": "1", "limit": "6"},
+                now=NOW,
+                anime_category=5090,
+                movie_category=2090,
+            )
+            assert len(rows) == 6 and total == 8
+            assert {row["category"] for row in rows} == {5090, 2090}
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_provider_deadline_preserves_healthy_sibling_but_never_an_empty_page():
+    async def run():
+        healthy_started = asyncio.Event()
+
+        class SlowSearch:
+            provider = "aniworld.to"
+
+            async def search(self, params, **options):
+                await asyncio.wait_for(healthy_started.wait(), timeout=0.1)
+                raise TimeoutError
+
+        class HealthySearch:
+            provider = "s.to"
+
+            async def search(self, params, **options):
+                healthy_started.set()
+                return (
+                    [
+                        {
+                            "release_id": "healthy",
+                            "first_seen_at": 10,
+                            "mode": "download",
+                        }
+                    ],
+                    1,
+                    {},
+                )
+
+        search = object.__new__(ProviderSearch)
+        search.searches = [SlowSearch(), HealthySearch()]
+        search.active = 0
+        rows, total, headers = await search.search({"t": "search"}, now=NOW)
+        assert healthy_started.is_set()
+        assert rows[0]["release_id"] == "healthy" and total == 1
+        assert headers["X-AniBridge-Catalog-Partial"] == "true"
+        assert headers["X-AniBridge-Catalog-Unavailable"] == "aniworld.to"
+        with pytest.raises(Unavailable, match="catalog_unavailable"):
+            await search.search({"t": "search", "offset": "1"}, now=NOW)
+
+    asyncio.run(run())
+
+
+def test_single_relevant_provider_keeps_the_requested_offset():
+    class AnimeSearch:
+        provider = "aniworld.to"
+
+        async def search(self, params, *, _window=None, **options):
+            assert _window is None and params["offset"] == "10000"
+            return [], 0, {}
+
+    class FilmoSearch:
+        provider = "filmo.to"
+
+        async def search(self, params, **options):
+            pytest.fail("Filmo only serves movies")
+
+    search = object.__new__(ProviderSearch)
+    search.searches = [AnimeSearch(), FilmoSearch()]
+    search.active = 0
+
+    assert asyncio.run(
+        search.search({"t": "tvsearch", "offset": "10000"}, now=NOW)
+    ) == ([], 0, {})
