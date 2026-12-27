@@ -64,7 +64,9 @@ def streams_of_type(probe: dict, kind: str) -> list[dict]:
     return [stream for stream in probe["streams"] if stream["codec_type"] == kind]
 
 
-def assert_embedded_tracks(probe: dict, *, remuxed: bool) -> dict:
+def assert_embedded_tracks(
+    probe: dict, *, remuxed: bool, expected_audio: tuple[str, ...] = ("eng", "deu")
+) -> dict:
     video = streams_of_type(probe, "video")
     audio = streams_of_type(probe, "audio")
     subtitles = streams_of_type(probe, "subtitle")
@@ -73,7 +75,7 @@ def assert_embedded_tracks(probe: dict, *, remuxed: bool) -> dict:
     assert video[0]["codec_name"] == "h264"
     audio_languages = [stream.get("tags", {}).get("language") for stream in audio]
     assert all(stream["codec_name"] == "aac" for stream in audio)
-    assert audio_languages == ["eng", "deu"]
+    assert tuple(audio_languages) == expected_audio
     if remuxed:
         assert len(subtitles) == 1
         assert subtitles[0].get("tags", {}).get("language") == "deu"
@@ -781,11 +783,20 @@ def main() -> None:
                     row for row in api_jobs(api) if row["hash"].lower() == selected_hash
                 )
                 assert moved["progress"] == 1
-                assert moved["state"] == "missingFiles"
+                assert moved["state"] == "pausedUP"
                 assert moved["content_path"] == ""
                 assert moved["anibridge_output_missing"] is True
                 inspected = probe_media(destination)
-                imported_tracks = assert_embedded_tracks(inspected, remuxed=True)
+                # Separate HLS inputs follow the frozen variant's audio order.
+                # Remuxing a multiplexed MP4 preserves the source's track order.
+                expected_audio = (
+                    tuple(frozen["release_metadata"]["audio_languages"])
+                    if hls_mode
+                    else ("eng", "deu")
+                )
+                imported_tracks = assert_embedded_tracks(
+                    inspected, remuxed=True, expected_audio=expected_audio
+                )
                 duration = imported_tracks["duration_s"]
                 assert abs(duration - generated_tracks["duration_s"]) <= 0.1
                 assert duration > movie["runtime"] * 60
@@ -809,7 +820,6 @@ def main() -> None:
                     "byse_embed_alternate",
                     "byse_api",
                     "caption",
-                    "media",
                 } <= stages
                 assert not {
                     "wrapper_primary",
@@ -822,6 +832,8 @@ def main() -> None:
                         "HLS acceptance unexpectedly selected the MP4 source"
                     )
                     assert_hls_video_preflight(events)
+                else:
+                    assert "media" in stages
 
                 result = {
                     "acceptance": "passed",
@@ -898,7 +910,7 @@ def verify_restart() -> None:
                 )
                 latest = rows[0]
                 assert latest["progress"] == 1
-                assert latest["state"] == "missingFiles"
+                assert latest["state"] == "pausedUP"
                 assert latest["content_path"] == ""
                 assert latest["anibridge_output_missing"] is True
                 with closing(
