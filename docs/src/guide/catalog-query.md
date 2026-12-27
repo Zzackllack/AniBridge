@@ -118,7 +118,9 @@ response then carries:
 - `X-AniBridge-Catalog-Partial: true`
 - `X-AniBridge-Catalog-Unavailable: <provider>,...`
 
-If no provider succeeds, or any provider fails and the remaining results are
+A partial response counts only successful providers in its total. Treat that
+number as a lower bound. If no provider succeeds, or any provider fails and
+the remaining results are
 empty, AniBridge returns HTTP 503 with Torznab error code 900 and `Retry-After`
 instead of an empty success. A busy search uses a shorter retry delay. `t=caps`
 still works during a metadata outage.
@@ -136,7 +138,9 @@ The local metadata cache is a disposable SQLite file under `DATA_DIR/catalog`:
   **positive** page may be served stale for up to 24 hours. Stale responses are
   marked `X-AniBridge-Catalog-Stale: true` with
   `X-AniBridge-Catalog-Age: <seconds>`.
-- Empty cached pages are never used to hide an outage.
+- Empty cached pages are never used to hide an outage. If the final page is
+  empty after filtering or pagination and the search used stale data, the API
+  also returns HTTP 503. Retry before treating an empty search as authoritative.
 - A revision regression or a snapshot change during a multi-page query clears
   that provider's cached pages and retries once. Persistent drift returns 503.
 
@@ -157,7 +161,8 @@ episode mapping. Otherwise AniBridge emits the provider's native season/episode
 and does not guess a mapping. Movie rows append the observed year for Radarr.
 
 ID-based searches (`tvdbid`, `tmdbid`, `imdbid`) only match titles with published
-canonical mappings. When an ID search returns nothing, the response includes
+canonical mappings or active local corrections. When an ID search returns
+nothing, the response includes
 `X-AniBridge-Mapping: unresolved`. Selected rows without canonical coordinates
 produce `X-AniBridge-Mapping: partial`. Text searches can still return unmapped
 titles with native numbering.
@@ -166,6 +171,18 @@ AniBridge does not translate Sonarr's "Anime/Absolute" episode requests into
 provider seasons/episodes, and it does not rewrite output numbers to absolute
 form. Sonarr must send coordinates that match the provider or a published
 mapping.
+
+### Local corrections and upgrades
+
+Upgrade the metadata worker first if you use local episode corrections. When
+a correction targets a published series mapping, AniBridge checks the
+series' other episode assignments, including episodes outside the current
+feed. A conflicting correction is suspended. An older worker cannot answer
+this request, so the affected provider can become unavailable for that search.
+
+The worker sees ordinary ID lookups and the stable title IDs needed for the
+check. Correction reasons, fingerprints and corrected episode coordinates
+stay on your machine.
 
 ## Filmo movies (optional)
 

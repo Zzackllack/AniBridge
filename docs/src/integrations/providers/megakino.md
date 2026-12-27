@@ -37,8 +37,13 @@ Because source reliability in this area is inconsistent, this page focuses on wh
   movie and serial pages.
 - Legacy Megakino is search-only: queries must provide a slug or a Megakino URL
   containing one.
-- Query mode searches previously collected Megakino metadata, so the legacy
-  slug-only requirement does not apply.
+- Query mode collects movie details under `/films/`. You can search collected
+  movies by name. Series pages in a sitemap do not imply query-mode support.
+- Verify the provider origin before enabling query mode. If the sitemap redirects
+  to a different domain, collection stops at that boundary. After verifying the
+  new origin, update the worker's `providers.megakino` and the local API's
+  `MEGAKINO_BASE_URL` together. Existing search results can outlive a domain
+  change and do not guarantee that a grab will resolve.
 - AniBridge attempts direct provider URL resolution and uses fallback behavior when needed.
 
 Query mode is advanced and operator-configured; media downloads remain local. See

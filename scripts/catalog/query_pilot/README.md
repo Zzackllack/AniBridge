@@ -184,8 +184,12 @@ python -m app.catalog.operator reviewed-correction.json
 ```
 
 A title correction can introduce a new external ID; apply it before dependent
-episode corrections. Targets are checked through ordinary external-ID lookup;
-no reason/fingerprint/corrected coordinates are uploaded. Conflicts or changed
+episode corrections. Upgrade the worker before the API. In addition to ordinary
+external-ID lookup, the API checks affected published series with one
+`assignments` query by stable title ID (up to 2,000 episode assignments).
+The check includes older episodes and those without releases. Older workers
+cannot answer it, so affected searches can lose that provider. No reason,
+fingerprint or corrected coordinates are uploaded. Conflicts or changed
 source fingerprints suspend application. Corrections precede filtering/totals.
 The local schema retains all corrections and old private state. No WebUI is added.
 

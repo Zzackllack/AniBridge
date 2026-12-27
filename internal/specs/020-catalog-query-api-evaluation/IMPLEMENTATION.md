@@ -94,6 +94,14 @@ pages and multi-page reads must agree on revision. Rebuilds preserve release
 identity/first-seen, accepted maps, corrections and durable maintenance state.
 
 Queries cover title/ID discovery, native-title batches and recent releases.
+A visible local episode correction against a published mapping also requires
+an `assignments` request to `POST /catalog/v1/query`. It takes only the provider,
+`params={"t":"search"}` and up to 200 stable title IDs. It shares native
+admission and returns the titles and all published episode assignments for
+their mappings, even without releases. No pagination or filters are allowed.
+More than 2,000 assignments fails with `query_too_broad`. The client checks
+title coverage and revision/digest consistency and compares coordinates
+locally. Other operations omit the field. Upgrade the worker first.
 Local corrections are applied before canonical/language/category/mode filtering,
 exact totals and final pagination. Targeted retrieval retains older releases;
 recent feeds apply their own age window. Large titles use bounded pages, never
