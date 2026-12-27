@@ -62,15 +62,7 @@ def validate(payload: dict) -> dict:
     )
     for key in ("title_anchor", "entity_anchor", "path"):
         require(ident.path(p[key]) == p[key], "noncanonical grab path")
-    require(
-        type(p["slug"]) is str and 0 < len(p["slug"].encode()) <= 256, "invalid slug"
-    )
-    require(
-        not any(c in p["slug"] for c in "/\\?#%")
-        and p["slug"] not in {".", ".."}
-        and not any(ord(c) < 32 for c in p["slug"]),
-        "invalid slug",
-    )
+    ident.validate_slug(p["slug"])
     require(
         type(p["kind"]) is str and p["kind"] in {"episode", "movie"}, "invalid kind"
     )

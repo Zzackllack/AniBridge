@@ -14,14 +14,14 @@ from pathlib import Path
 from . import identity, release_metadata, row_validation
 from .artifact import sha256 as artifact_sha256
 from .diagnostics import phase
-from .json_codec import require
+from .json_codec import MAX_TIMESTAMP, require
 from .manifest import TABLE_LIMITS, hex_digest
 from .validation_scope import Scope
 
 DDL = files("catalog_core").joinpath("schema.sql").read_text()
 # Private admission receipts change when a validator bug is fixed. This is not
 # a wire schema/identity version and does not change published artifact bytes.
-VALIDATION_VERSION = 5
+VALIDATION_VERSION = 6
 DDL_V2 = files("catalog_core").joinpath("schema-v2.sql").read_text()
 DDL_V3 = files("catalog_core").joinpath("schema-v3.sql").read_text()
 DDL_V3_FLAT = files("catalog_core").joinpath("schema-v3-flat.sql").read_text()
@@ -164,7 +164,10 @@ def _validate_payload(payload: object) -> dict:
     )
     for name in ("published_at", "listing_checked_at"):
         value = payload.get(name)
-        require(type(value) is int and value >= 0, "invalid payload timestamp")
+        require(
+            type(value) is int and 0 <= value <= MAX_TIMESTAMP,
+            "invalid payload timestamp",
+        )
     counts = payload.get("counts")
     require(
         type(counts) is dict and set(counts) == set(TABLE_LIMITS),
@@ -290,6 +293,7 @@ def validate(
                     # for the fixed v1 digest recipe instead of reparsing every
                     # entity path a second time. No unvalidated path reaches it.
                     if table == "title":
+                        identity.validate_slug(row["slug"])
                         require(
                             row["title_id"]
                             == identity.digest(

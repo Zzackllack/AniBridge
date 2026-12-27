@@ -1,16 +1,24 @@
 """Finite metadata wire model. Jobs, URLs and local quality are excluded."""
 
 import hashlib
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from catalog_core import identity, magnet
-from catalog_core.json_codec import dumps
+from catalog_core.json_codec import INT64_MAX, MAX_TIMESTAMP, dumps
 from catalog_core.query import parse
 
 MAX_RESPONSE = 2 * 1024**2
 TITLE_ALIAS_LIMIT = 32
+Timestamp = Annotated[int, Field(ge=0, le=MAX_TIMESTAMP)]
 PARAMS = {
     "t",
     "q",
@@ -142,7 +150,7 @@ class TitleMap(Model):
     external_id: str = Field(max_length=128)
     source: str = Field(max_length=64)
     evidence: Literal["explicit_id", "exact_title_year", "reviewed"]
-    checked_at: int = Field(ge=0)
+    checked_at: Timestamp
 
 
 class EpisodeMap(Model):
@@ -152,7 +160,7 @@ class EpisodeMap(Model):
     episode: int = Field(ge=1, le=2**31 - 1)
     external_episode_id: str | None = Field(max_length=128)
     evidence: Literal["explicit_id", "exact_title", "reviewed"]
-    checked_at: int = Field(ge=0)
+    checked_at: Timestamp
 
 
 class Title(Model):
@@ -165,7 +173,7 @@ class Title(Model):
     media_type: Literal["series", "movie", "unknown"]
     year: int | None = Field(ge=1800, le=2200)
     path: str = Field(max_length=1024)
-    observed_at: int = Field(ge=0)
+    observed_at: Timestamp
     detail_status: Literal["pending", "partial", "complete", "stale"]
     aliases: list[str] = Field(default_factory=list, max_length=TITLE_ALIAS_LIMIT)
     mappings: list[TitleMap] = Field(default_factory=list, max_length=4)
@@ -184,12 +192,16 @@ class Title(Model):
         if identity.title_id(self.provider, self.identity_anchor) != self.title_id:
             raise ValueError("title identity mismatch")
         if (
-            identity.path(self.path) != self.path
+            identity.path(self.identity_anchor) != self.identity_anchor
+            or identity.path(self.path) != self.path
             or identity.search_key(self.display_title) != self.search_key
         ):
             raise ValueError("invalid title metadata")
+        identity.validate_slug(self.slug)
         if any(len(alias.encode("utf-8")) > 512 for alias in self.aliases):
             raise ValueError("alias exceeds its byte limit")
+        if len({item.namespace for item in self.mappings}) != len(self.mappings):
+            raise ValueError("duplicate title mapping")
         for item in self.mappings:
             identity.validate_external_id(item.namespace, item.external_id)
             if item.title_id != self.title_id or item.mapping_id != identity.mapping_id(
@@ -221,8 +233,8 @@ class Row(Model):
     external_id: str | None = Field(max_length=128)
     season: int | None = Field(ge=0, le=2**31 - 1)
     episode: int | None = Field(ge=1, le=2**31 - 1)
-    first_seen_at: int = Field(ge=0)
-    observed_at: int = Field(ge=0)
+    first_seen_at: Timestamp
+    observed_at: Timestamp
 
     mappings: list[EpisodeMap] = Field(default_factory=list, max_length=4)
 
@@ -271,6 +283,8 @@ class Row(Model):
         magnet.validate(grab)
         if self.first_seen_at > self.observed_at:
             raise ValueError("discovery after observation")
+        if len({item.mapping_id for item in self.mappings}) != len(self.mappings):
+            raise ValueError("duplicate episode mapping")
         return self
 
 
@@ -283,14 +297,22 @@ class Response(Model):
     query_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_id: str = Field(pattern=r"^[a-z0-9._-]{1,64}$")
     provider: Literal["aniworld.to", "s.to", "megakino", "filmo.to"]
-    revision: int = Field(ge=1)
+    revision: int = Field(ge=1, le=INT64_MAX)
     snapshot_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    listing_checked_at: int = Field(ge=0)
+    listing_checked_at: Timestamp
     total: int = Field(ge=0, le=8000000)
     offset: int = Field(ge=0, le=10000)
     mapping: Literal["resolved", "partial", "unresolved"]
     rows: list[Row] = Field(max_length=500)
     titles: list[Title] = Field(default_factory=list, max_length=200)
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def integer_version(cls, value: object) -> object:
+        # Literal[1] also accepts equality-compatible bool/float inputs.
+        if type(value) is not int:
+            raise ValueError("invalid protocol version type")
+        return value
 
     def check_request(self, request: Request, source_id: str) -> None:
         if self.query_digest != request_digest(request):
@@ -312,6 +334,7 @@ class Response(Model):
         if len(titles) != len(self.titles):
             raise ValueError("duplicate titles")
         included_entities = set(request.include_entities)
+        entities = {}
         seen = set()
         for row in self.rows:
             if (
@@ -333,6 +356,16 @@ class Response(Model):
                 raise ValueError("row/title mismatch")
             if request.operation == "native" and row.title_id not in request.title_ids:
                 raise ValueError("unexpected title")
+            entity = (
+                row.title_id,
+                row.kind,
+                row.path,
+                row.native_season,
+                row.native_episode,
+                {m.mapping_id: m for m in row.mappings},
+            )
+            if entities.setdefault(row.entity_id, entity) != entity:
+                raise ValueError("conflicting entity metadata")
             check_languages = request.operation == "recent" or (
                 request.provider == "filmo.to" and request.operation == "native"
             )

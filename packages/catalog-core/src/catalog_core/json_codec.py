@@ -2,6 +2,10 @@
 
 import json
 
+INT64_MAX = 2**63 - 1
+# Last UTC second representable by datetime and the RSS date formatter.
+MAX_TIMESTAMP = 253402300799
+
 
 class ContractError(ValueError):
     """An input does not satisfy the versioned catalog contract."""
@@ -12,7 +16,7 @@ def require(condition: bool, message: str) -> None:
         raise ContractError(message)
 
 
-def integer(value: object, minimum: int = 0, maximum: int = 2**63 - 1) -> int:
+def integer(value: object, minimum: int = 0, maximum: int = INT64_MAX) -> int:
     require(type(value) is int and minimum <= value <= maximum, "invalid integer")
     return value
 
@@ -37,21 +41,25 @@ def _reject_number(_: str) -> None:
     raise ContractError("noninteger JSON number")
 
 
+def _parse_integer(value: str) -> int:
+    require(len(value.removeprefix("-")) <= 19, "invalid integer")
+    return integer(int(value), -(INT64_MAX + 1))
+
+
 def loads(data: bytes, limit: int = 32768) -> object:
     require(len(data) <= limit, "JSON too large")
     try:
         result = json.loads(
             data.decode("utf-8"),
             object_pairs_hook=_pairs,
+            parse_int=_parse_integer,
             parse_float=_reject_number,
             parse_constant=_reject_number,
         )
 
         def visit(value: object, depth: int) -> None:
             require(depth <= 8, "JSON too deep")
-            if type(value) is int:
-                integer(value, -(2**63))
-            elif isinstance(value, dict):
+            if isinstance(value, dict):
                 for key, child in value.items():
                     key.encode("utf-8")
                     visit(child, depth + 1)

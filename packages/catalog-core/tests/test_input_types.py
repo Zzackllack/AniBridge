@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from catalog_core import fixtures, identity, magnet, manifest
-from catalog_core.json_codec import ContractError, dumps
+from catalog_core.json_codec import ContractError, dumps, loads
 
 INVALID_VALUES = [None, True, "123", [], {}]
 
@@ -131,3 +131,29 @@ def test_malformed_grab_type_rejects_before_http_admission(value, field):
 def test_non_object_grab_payload_is_a_contract_error(value):
     with pytest.raises(ContractError):
         magnet.validate(value)
+
+
+def test_overlong_json_integer_is_a_contract_error():
+    with pytest.raises(ContractError, match="invalid integer"):
+        loads(b"9" * 5000)
+
+
+@pytest.mark.parametrize(
+    "slug", ["%2Fetc", "%252Fetc", "%00", "%ff", "%c3%a9tude", "%"]
+)
+def test_grab_rejects_malformed_or_noncanonical_slug_escapes(slug):
+    with pytest.raises(ContractError, match="invalid slug"):
+        magnet.validate({**episode_payload(), "slug": slug})
+
+
+def test_canonical_percent_encoded_provider_slug_round_trips():
+    payload = episode_payload()
+    for field in ("title_anchor", "entity_anchor", "path", "slug"):
+        payload[field] = payload[field].replace("example", "%C3%A9tude")
+    provider = payload["provider"]
+    payload["title_id"] = identity.title_id(provider, payload["title_anchor"])
+    payload["entity_id"] = identity.entity_id(provider, payload["entity_anchor"])
+    payload["release_id"] = identity.release_id(
+        provider, payload["entity_id"], payload["language"]
+    )
+    assert magnet.decode(magnet.encode(payload, "Étude"))[1] == payload

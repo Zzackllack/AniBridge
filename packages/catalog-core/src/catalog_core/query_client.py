@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -140,31 +140,28 @@ class Cache:
         with closing(self.connect()) as db, db:
             db.execute("DELETE FROM entry WHERE scope=?", (scope,))
 
-    def floor(self, scope: str) -> int:
+    def floor(self, scope: str, legacy_scope: str | None = None) -> int:
         with closing(self.connect()) as db, db:
-            row = db.execute(
-                "SELECT revision FROM revision_floor WHERE scope=?", (scope,)
-            ).fetchone()
-            if row is not None:
-                # Refresh recency so an actively read scope survives pruning.
-                db.execute(
-                    "UPDATE revision_floor SET used=? WHERE scope=?",
-                    (time.time(), scope),
-                )
-            return row[0] if row else 0
+            # Read both scopes at the same write boundary as the recency
+            # refresh, so another process cannot advance between the two.
+            rows = db.execute(
+                "UPDATE revision_floor SET used=? WHERE scope IN (?,?) RETURNING revision",
+                (time.time(), scope, legacy_scope),
+            )
+            return max((row[0] for row in rows), default=0)
 
     def accept(self, scope: str, revision: int) -> None:
         with closing(self.connect()) as db, db:
-            row = db.execute(
-                "SELECT revision FROM revision_floor WHERE scope=?", (scope,)
-            ).fetchone()
-            if row and row[0] > revision:
-                raise ValueError("response revision regressed")
-            db.execute(
+            # Compare at the write boundary so another process cannot advance
+            # the floor between a preceding SELECT and this acceptance.
+            updated = db.execute(
                 "INSERT INTO revision_floor(scope,revision,used) VALUES(?,?,?) "
-                "ON CONFLICT(scope) DO UPDATE SET revision=max(revision,excluded.revision),used=excluded.used",
+                "ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision,used=excluded.used "
+                "WHERE excluded.revision>=revision_floor.revision",
                 (scope, revision, time.time()),
             )
+            if not updated.rowcount:
+                raise ValueError("response revision regressed")
             # Source/auth switches cannot grow private cache state indefinitely.
             # Keep the most recently accepted scopes: pruning by insertion rowid
             # would evict a long-lived active provider and silently reset its
@@ -260,9 +257,9 @@ class Client:
     def revision_floor(self, provider: str = "aniworld.to") -> int:
         # Retain the older private-pilot floor conservatively while using an
         # unambiguous context key for new writes/source configurations.
-        return max(
-            self.cache.floor(self.scope(provider)),
-            self.cache.floor(self.legacy_scope) if provider == "aniworld.to" else 0,
+        return self.cache.floor(
+            self.scope(provider),
+            self.legacy_scope if provider == "aniworld.to" else None,
         )
 
     async def _fetch(self, request: Request, *, now: float | None = None) -> Result:
@@ -282,7 +279,6 @@ class Client:
                     raise ValueError("cached revision regressed")
                 age = now - cached[1]
                 if 0 <= age < self.ttl_s:
-                    self.hits += 1
                     return Result(old, "hit", age)
             except ValueError, TypeError, sqlite3.Error:
                 old = None  # Corrupt cache cannot become an outage answer.
@@ -296,15 +292,22 @@ class Client:
                     json=request.wire(),
                 ) as response:
                     if response.status_code != 200:
-                        if response.status_code == 400:
+                        if (
+                            response.status_code == 400
+                            and response.headers.get("content-encoding", "identity")
+                            == "identity"
+                        ):
                             error_body = bytearray()
                             async for chunk in response.aiter_bytes(chunk_size=256):
                                 error_body.extend(chunk)
                                 if len(error_body) > 256:
                                     break
-                            if len(error_body) <= 256 and loads(
-                                bytes(error_body), 256
-                            ) == {"error": "query_too_broad"}:
+                            too_broad = False
+                            with suppress(ValueError):
+                                too_broad = loads(bytes(error_body), 256) == {
+                                    "error": "query_too_broad"
+                                }
+                            if too_broad:
                                 raise QueryTooBroad("query_too_broad")
                         error = f"http_{response.status_code}"
                         raise Unavailable(error)
@@ -362,7 +365,6 @@ class Client:
                 and old.total > 0
                 and 0 <= age <= self.stale_s
             ):
-                self.stale_hits += 1
                 return Result(old, "stale", age, error)
             raise Unavailable(error) from exc
 
@@ -386,6 +388,20 @@ class Client:
             task.add_done_callback(settled)
         self.waiters += 1
         try:
-            return await asyncio.shield(task)
+            result = await asyncio.shield(task)
+            if result.state in {"hit", "stale"}:
+                # Another key can advance the floor during a network outage
+                # or while this waiter is suspended on its shared task.
+                try:
+                    floor = self.revision_floor(request.provider)
+                except (sqlite3.Error, ValueError) as exc:
+                    raise Unavailable("revision_state_unavailable") from exc
+                if result.response.revision < floor:
+                    raise Unavailable(result.error or "cached_revision_regressed")
+                if result.state == "hit":
+                    self.hits += 1
+                else:
+                    self.stale_hits += 1
+            return result
         finally:
             self.waiters -= 1

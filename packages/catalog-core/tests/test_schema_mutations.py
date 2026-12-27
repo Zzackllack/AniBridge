@@ -4,8 +4,8 @@ import sqlite3
 
 import pytest
 
-from catalog_core import fixtures, manifest, schema
-from catalog_core.json_codec import ContractError
+from catalog_core import artifact, fixtures, manifest, schema
+from catalog_core.json_codec import MAX_TIMESTAMP, ContractError
 
 TABLES = ("catalog", *manifest.TABLE_LIMITS)
 INDEXES = (
@@ -179,3 +179,40 @@ def test_signed_count_above_safety_ceiling_is_rejected(tmp_path, table, maximum)
     payload["counts"][table] = maximum + 1
     with pytest.raises(ContractError, match="integer"):
         manifest.validate_payload(payload)
+
+
+def test_artifact_rejects_unrepresentable_release_dates(tmp_path):
+    overflowing = MAX_TIMESTAMP + 1
+    path, payload = candidate(
+        tmp_path,
+        [f"UPDATE release SET first_seen_at={overflowing}, observed_at={overflowing}"],
+    )
+    payload["published_at"] = MAX_TIMESTAMP
+    payload["artifact"]["sqlite_sha256"] = artifact.sha256(path)
+    with pytest.raises(ContractError, match="invalid row timestamp"):
+        schema.validate(path, payload)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["published_at", "expires_at", "listing_checked_at", "oldest_active_check_at"],
+)
+def test_manifest_rejects_unrepresentable_dates(tmp_path, field):
+    _, payload, _, _ = fixtures.build(tmp_path)
+    payload[field] = MAX_TIMESTAMP + 1
+    with pytest.raises(ContractError, match="invalid integer"):
+        manifest.validate_payload(payload)
+
+
+def test_manifest_accepts_last_representable_expiry(tmp_path):
+    _, payload, _, _ = fixtures.build(tmp_path)
+    payload["published_at"] = MAX_TIMESTAMP - 172800
+    payload["expires_at"] = MAX_TIMESTAMP
+    assert manifest.validate_payload(payload) == payload
+
+
+def test_artifact_rejects_slug_that_cannot_round_trip_in_a_grab(tmp_path):
+    path, payload = candidate(tmp_path, ["UPDATE title SET slug='bad/slug'"])
+    payload["artifact"]["sqlite_sha256"] = artifact.sha256(path)
+    with pytest.raises(ContractError, match="invalid slug"):
+        schema.validate(path, payload)

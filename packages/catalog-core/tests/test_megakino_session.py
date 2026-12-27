@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from catalog_core.providers.megakino_session import bootstrap, fetch
+from catalog_core.providers.transport import AdmissionDeferred
 from catalog_core.providers.transport import fetch as ordinary_fetch
 
 TRANSPORT = httpx.AsyncHTTPTransport
@@ -77,6 +78,7 @@ def test_bootstrap_counts_three_verified_requests_and_logical_secure_cookie(
     calls, starts, before = fixture(monkeypatch)
     result = asyncio.run(fetch(ORIGIN, PATH, before_request=before))
     assert result.outcome == "ok" and len(starts) == 3
+    assert result.requests == len(calls) == 3
     assert [r.url.raw_path for r in calls] == [
         PATH.encode(),
         b"/index.php?yg=token",
@@ -108,15 +110,29 @@ def test_wrong_domain_or_path_cookie_never_reaches_retry(monkeypatch, cookie):
 
 def test_repeat_stub_stops_after_one_retry(monkeypatch):
     calls, _, _ = fixture(monkeypatch, retry=STUB)
-    assert asyncio.run(fetch(ORIGIN, PATH)).outcome == "challenge_or_block"
-    assert len(calls) == 3
+    result = asyncio.run(fetch(ORIGIN, PATH))
+    assert result.outcome == "challenge_or_block"
+    assert result.requests == len(calls) == 3
 
 
 @pytest.mark.parametrize("status", [403, 429, 500])
 def test_token_failures_do_not_retry_original(monkeypatch, status):
     calls, _, _ = fixture(monkeypatch, token_status=status)
-    assert asyncio.run(fetch(ORIGIN, PATH)).outcome != "ok"
-    assert len(calls) == 2
+    result = asyncio.run(fetch(ORIGIN, PATH))
+    assert result.outcome != "ok"
+    assert result.requests == len(calls) == 2
+
+
+def test_bootstrap_deferral_reports_completed_hops(monkeypatch):
+    calls, _, _ = fixture(monkeypatch)
+
+    async def before():
+        if len(calls) == 2:
+            raise AdmissionDeferred(5)
+
+    with pytest.raises(AdmissionDeferred) as failure:
+        asyncio.run(fetch(ORIGIN, PATH, before_request=before))
+    assert failure.value.requests == len(calls) == 2
 
 
 def test_token_redirect_cannot_escape_origin_or_endpoint(monkeypatch):

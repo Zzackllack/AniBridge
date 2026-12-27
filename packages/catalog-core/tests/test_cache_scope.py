@@ -7,7 +7,8 @@ import httpx
 import pytest
 
 from catalog_core import query_client
-from catalog_core.protocol import Request, Response, request_digest
+from catalog_core.identity import title_id
+from catalog_core.protocol import Request, Response, Title, request_digest
 from catalog_core.query_client import Cache
 
 
@@ -125,7 +126,7 @@ def test_revision_floor_sqlite_failure_becomes_unavailable(tmp_path, monkeypatch
         lambda _: httpx.Response(200, json=response.model_dump())
     )
 
-    def fail(_scope):
+    def fail(_scope, _legacy_scope=None):
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(cache, "floor", fail)
@@ -143,3 +144,211 @@ def test_revision_floor_sqlite_failure_becomes_unavailable(tmp_path, monkeypatch
             await client.close()
 
     asyncio.run(fetch())
+
+
+def test_concurrent_accept_cannot_pass_a_newer_floor(tmp_path, monkeypatch):
+    path = tmp_path / "cache.sqlite"
+    cache = Cache(path)
+    cache.accept("scope", 1)
+
+    class Racing(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.startswith("INSERT INTO revision_floor"):
+                with sqlite3.connect(path) as newer:
+                    newer.execute(
+                        "UPDATE revision_floor SET revision=3 WHERE scope='scope'"
+                    )
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(cache, "connect", lambda: sqlite3.connect(path, factory=Racing))
+    with pytest.raises(ValueError, match="response revision regressed"):
+        cache.accept("scope", 2)
+    assert cache.floor("scope") == 3
+
+
+def test_floor_read_includes_a_concurrent_advance_before_recency_update(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "cache.sqlite"
+    cache = Cache(path)
+    cache.accept("scope", 1)
+    cache.accept("legacy", 2)
+
+    class Racing(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.startswith("UPDATE revision_floor SET used="):
+                with sqlite3.connect(path) as newer:
+                    newer.execute(
+                        "UPDATE revision_floor SET revision=3 WHERE scope='scope'"
+                    )
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(cache, "connect", lambda: sqlite3.connect(path, factory=Racing))
+    assert cache.floor("scope") == 3
+    cache.accept("legacy", 4)
+    assert cache.floor("scope", "legacy") == 4
+
+
+def test_cached_hit_cannot_regress_while_waiter_resumes(tmp_path, monkeypatch):
+    cache = Cache(tmp_path / "cache.sqlite")
+    request = Request(operation="titles", params={"t": "search", "q": "Example"})
+    other = Request(operation="titles", params={"t": "search", "q": "Other"})
+
+    async def handler(http_request):
+        second = b"Other" in http_request.content
+        current = other if second else request
+        return httpx.Response(
+            200,
+            json=Response(
+                query_digest=request_digest(current),
+                source_id="source",
+                provider=current.provider,
+                revision=2 if second else 1,
+                snapshot_digest="0" * 64,
+                listing_checked_at=1,
+                total=0,
+                offset=0,
+                mapping="unresolved",
+                rows=[],
+            ).model_dump(),
+        )
+
+    async def exercise():
+        client = query_client.Client(
+            "https://catalog.example",
+            "source",
+            "token",
+            cache,
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            assert (await client.fetch(request, now=1)).state == "miss"
+            original_fetch = client._fetch
+
+            async def fetch_with_advance(current, *, now):
+                result = await original_fetch(current, now=now)
+                if current == request:
+                    assert result.state == "hit"
+                    assert (await client.fetch(other, now=now)).response.revision == 2
+                return result
+
+            monkeypatch.setattr(client, "_fetch", fetch_with_advance)
+            with pytest.raises(
+                query_client.Unavailable, match="cached_revision_regressed"
+            ):
+                await client.fetch(request, now=2)
+            assert client.hits == 0
+        finally:
+            await client.close()
+
+    asyncio.run(exercise())
+
+
+def test_stale_page_cannot_fall_behind_another_inflight_query(tmp_path):
+    cache = Cache(tmp_path / "cache.sqlite")
+    first = Request(operation="titles", params={"t": "search", "q": "Example"})
+    second = Request(operation="titles", params={"t": "search", "q": "Other"})
+    anchor = "/anime/stream/example"
+    title = Title(
+        title_id=title_id(first.provider, anchor),
+        identity_anchor=anchor,
+        slug="example",
+        display_title="Example",
+        search_key="example",
+        media_type="series",
+        year=None,
+        path=anchor,
+        observed_at=1,
+        detail_status="complete",
+    )
+
+    def response(request, revision, titles):
+        return httpx.Response(
+            200,
+            json=Response(
+                query_digest=request_digest(request),
+                source_id="source",
+                provider=request.provider,
+                revision=revision,
+                snapshot_digest=str(revision) * 64,
+                listing_checked_at=1,
+                total=len(titles),
+                offset=0,
+                mapping="resolved",
+                rows=[],
+                titles=titles,
+            ).model_dump(),
+        )
+
+    async def exercise():
+        outage_started = asyncio.Event()
+        newer_accepted = asyncio.Event()
+        attempts = 0
+
+        async def handler(http_request):
+            nonlocal attempts
+            if b"Other" in http_request.content:
+                return response(second, 2, [])
+            attempts += 1
+            if attempts == 1:
+                return response(first, 1, [title])
+            if attempts == 2:
+                outage_started.set()
+                await newer_accepted.wait()
+            return httpx.Response(503)
+
+        client = query_client.Client(
+            "https://catalog.example",
+            "source",
+            "token",
+            cache,
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            assert (await client.fetch(first, now=1)).state == "miss"
+
+            async def fail():
+                with pytest.raises(query_client.Unavailable, match="http_503"):
+                    await client.fetch(first, now=100)
+
+            async with asyncio.TaskGroup() as pending:
+                pending.create_task(fail())
+                await asyncio.wait_for(outage_started.wait(), timeout=3)
+                assert (await client.fetch(second, now=100)).response.revision == 2
+                newer_accepted.set()
+            assert client.stale_hits == 0
+        finally:
+            await client.close()
+
+    asyncio.run(exercise())
+
+
+def test_compressed_bad_request_is_not_read(tmp_path):
+    class Unreadable(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            pytest.fail("compressed error body was read")
+            yield b""
+
+    async def handler(_):
+        return httpx.Response(
+            400, headers={"content-encoding": "gzip"}, stream=Unreadable()
+        )
+
+    async def exercise():
+        client = query_client.Client(
+            "https://catalog.example",
+            "source",
+            "token",
+            Cache(tmp_path / "cache.sqlite"),
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            request = Request(
+                operation="titles", params={"t": "search", "q": "Example"}
+            )
+            with pytest.raises(query_client.Unavailable, match="http_400"):
+                await client.fetch(request)
+        finally:
+            await client.close()
+
+    asyncio.run(exercise())

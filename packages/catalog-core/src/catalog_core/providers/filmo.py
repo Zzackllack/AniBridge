@@ -147,10 +147,10 @@ def _language_clauses(label: str) -> tuple[set[str], set[str], set[str]]:
     audio: set[str] = set()
     subtitles: set[str] = set()
     roles: set[str] = set()
-    unknown_only = _text(label).casefold() in {"und", "unknown"}
-    if unknown_only:
+    normalized = unicodedata.normalize("NFKC", label).casefold()
+    if _text(normalized) in {"und", "unknown"}:
         return {"und"}, subtitles, roles
-    for clause in re.split(r"[,;/+|]+", label.casefold()):
+    for clause in re.split(r"[,;/+|]+|\b(?:with|mit)\b", normalized):
         _classify_language_clause(clause, audio, subtitles, roles)
     return audio, subtitles, roles
 
@@ -159,23 +159,23 @@ def _classify_language_clause(
     clause: str, audio: set[str], subtitles: set[str], roles: set[str]
 ) -> None:
     """Apply role words to nearby languages without discarding duplicate tracks."""
-    words = re.findall(r"[\wÀ-ÿ]+|und", clause)
+    words = re.findall(r"\w+|&", clause)
     pending: list[tuple[str, str | None]] = []
     context: str | None = None
+    suffix_start = 0
 
     def flush_pending(suffix_role: str | None = None) -> None:
-        """Use a suffix role for its nearest language and retain other evidence."""
-        last_index = len(pending) - 1
+        """Apply a suffix role to the nearest language or joined language list."""
         for index, (language, declared_role) in enumerate(pending):
             role = (
                 suffix_role
-                if index == last_index and suffix_role is not None
+                if index >= suffix_start and suffix_role is not None
                 else declared_role or "audio"
             )
             (subtitles if role == "subtitle" else audio).add(language)
         pending.clear()
 
-    for word in words:
+    for index, word in enumerate(words):
         if word in {"audio", "spoken", "tonspur"}:
             flush_pending()
             context = "audio"
@@ -195,8 +195,6 @@ def _classify_language_clause(
             "untertiteln",
         }:
             if pending:
-                # A suffix role applies to the closest preceding language;
-                # other unqualified words in the clause remain audio claims.
                 flush_pending("subtitle")
                 context = None
             else:
@@ -207,6 +205,8 @@ def _classify_language_clause(
         elif word in LANGUAGES:
             tag = LANGUAGES[word]
             if word != "und" or _text(clause).casefold() in {"und", "unknown"}:
+                if not pending or words[index - 1] not in {"and", "und", "&"}:
+                    suffix_start = len(pending)
                 pending.append((tag, context))
     flush_pending()
 
@@ -216,10 +216,14 @@ def _quality(labels: list[str]) -> dict[str, Any]:
     sources = set()
     heights = set()
     for label in labels:
-        for match in SOURCE_TOKEN.finditer(label):
+        normalized = unicodedata.normalize("NFKC", label)
+        for match in SOURCE_TOKEN.finditer(normalized):
             source = re.sub(r"[\s-]", "", match[1].casefold())
             sources.add(SOURCE_FAMILIES[source])
-        heights.update(int(match[1]) for match in RESOLUTION.finditer(label))
+        for match in RESOLUTION.finditer(normalized):
+            height = int(match[1])
+            if height > 0:
+                heights.add(height)
     source = next(iter(sources)) if len(sources) == 1 else "unknown"
     height = next(iter(heights)) if len(heights) == 1 else None
     return {"labels": labels, "source": source, "resolution": height}
@@ -316,6 +320,8 @@ class FilmoParser(HTMLParser):
         classes = set((values.get("class") or "").split())
         is_row = tag in {"div", "section"} and "provider-row" in classes
         is_chip = self.row_depth > 0 and "data-provider-chip" in values
+        is_language = self.row_depth > 0 and "provider-row__lang" in classes
+        is_quality = self.chip_depth > 0 and "provider-chip__metadata-tag" in classes
         is_provider_container = "provider-rows" in classes
         is_card = (
             self.listing
@@ -324,7 +330,15 @@ class FilmoParser(HTMLParser):
         )
         if tag not in VOID_TAGS:
             self.open_elements.append(
-                (tag, is_card or is_row or is_chip or is_provider_container)
+                (
+                    tag,
+                    is_card
+                    or is_row
+                    or is_chip
+                    or is_language
+                    or is_quality
+                    or is_provider_container,
+                )
             )
         if tag in self.document:
             require(
@@ -335,7 +349,8 @@ class FilmoParser(HTMLParser):
         if is_card or self.card_depth and tag not in VOID_TAGS:
             self.card_depth += 1
         if is_row:
-            self.row_depth += 1
+            require(self.row_depth == 0, "nested Filmo provider row")
+            self.row_depth = 1
             self.provider_rows_seen = True
             self.row_language = ""
             self.row_language_seen = False
@@ -384,7 +399,11 @@ class FilmoParser(HTMLParser):
         if tag == "h1":
             self.heading_depth += 1
             self.heading_text = []
-        if self.row_depth and "provider-row__lang" in classes:
+        if is_language:
+            require(
+                self.row_lang_text is None and not self.row_language_seen,
+                "ambiguous Filmo offer language",
+            )
             self.row_lang_text = []
             self.row_lang_depth = 1
         elif self.row_lang_text is not None and tag not in VOID_TAGS:
@@ -403,9 +422,12 @@ class FilmoParser(HTMLParser):
                 "host": host,
             }
             self.tag_depth = 0
-        if self.chip_depth and "provider-chip__metadata-tag" in classes:
-            self.tag_depth += 1
+        if is_quality:
+            require(self.tag_depth == 0, "nested Filmo quality label")
+            self.tag_depth = 1
             self.tag_text = []
+        elif self.tag_depth and tag not in VOID_TAGS:
+            self.tag_depth += 1
         if tag == "dt":
             # Any stray text between the previous definition and this label must
             # not become part of a release-date label and disable year parsing.
@@ -485,16 +507,17 @@ class FilmoParser(HTMLParser):
                 require(bool(self.row_language), "missing Filmo offer language")
                 self.row_language_seen = True
                 self.row_lang_text = None
-        if self.tag_depth and tag in {"span", "small", "strong", "b"}:
-            label = _valid_label("".join(self.tag_text), 64)
-            if label and self.chip is not None:
-                labels = self.chip.setdefault("labels", "")
-                require(
-                    len(labels.splitlines()) < 16,
-                    "too many Filmo quality labels",
-                )
-                self.chip["labels"] = "\n".join(filter(None, (labels, label)))
-            self.tag_depth = 0
+        if self.tag_depth:
+            self.tag_depth = max(0, self.tag_depth - closed_depth)
+            if self.tag_depth == 0:
+                label = _valid_label("".join(self.tag_text), 64)
+                if label and self.chip is not None:
+                    labels = self.chip.setdefault("labels", "")
+                    require(
+                        len(labels.splitlines()) < 16,
+                        "too many Filmo quality labels",
+                    )
+                    self.chip["labels"] = "\n".join(filter(None, (labels, label)))
         if self.chip_depth:
             self.chip_depth = max(0, self.chip_depth - closed_depth)
             if self.chip_depth == 0 and self.chip is not None:

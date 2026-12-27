@@ -6,6 +6,7 @@ They live for one bounded attempt and cannot travel to a video host.
 
 import asyncio
 import re
+from dataclasses import replace
 from urllib.parse import urlsplit
 
 import httpx
@@ -57,13 +58,14 @@ async def fetch(
     before_request=None,
     query=None,
 ):
-    from .transport import Fetch, _fetch
+    from .transport import Fetch, _Attempt, _fetch
 
     require(
         urlsplit(origin).scheme == "https" and not query,
         "Megakino bootstrap requires HTTPS without query",
     )
     jar = httpx.Cookies()
+    attempt = _Attempt()
     try:
         async with asyncio.timeout(deadline):
             result = await _fetch(
@@ -73,6 +75,7 @@ async def fetch(
                 deadline=deadline,
                 before_request=before_request,
                 _cookies=jar,
+                _attempt=attempt,
             )
             if result.outcome != "ok" or not bootstrap(result.body, path):
                 return result
@@ -86,6 +89,7 @@ async def fetch(
                 body_bytes=min(4096, left),
                 deadline=deadline,
                 before_request=before_request,
+                _attempt=attempt,
             )
             if token.outcome != "ok":
                 return token
@@ -97,11 +101,21 @@ async def fetch(
                 body_bytes=left,
                 deadline=deadline,
                 before_request=before_request,
+                _attempt=attempt,
             )
             if result.outcome == "ok" and bootstrap(result.body, path):
-                return Fetch("challenge_or_block")
+                return replace(result, outcome="challenge_or_block", body=b"")
             return result
     except TimeoutError:
-        return Fetch("transport_failure")
+        return Fetch(
+            "transport_failure",
+            error_class="TimeoutError",
+            requests=attempt.requests,
+            duration_s=attempt.duration(),
+        )
     except ValueError:
-        return Fetch("unexpected_structure")
+        return Fetch(
+            "unexpected_structure",
+            requests=attempt.requests,
+            duration_s=attempt.duration(),
+        )

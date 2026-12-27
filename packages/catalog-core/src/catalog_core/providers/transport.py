@@ -6,7 +6,7 @@ import math
 import re
 import socket
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode, urljoin, urlsplit
 
@@ -30,6 +30,17 @@ class Fetch:
     error_class: str | None = None
     requests: int = 0
     duration_s: float = 0
+
+
+@dataclass
+class _Attempt:
+    """Accounting shared across every HTTP leg of one logical fetch."""
+
+    started: float = field(default_factory=time.monotonic)
+    requests: int = 0
+
+    def duration(self) -> float:
+        return time.monotonic() - self.started
 
 
 class AdmissionDeferred(Exception):
@@ -221,6 +232,7 @@ async def _fetch(
     _cookies=None,
     _token: bool = False,
     _session: Session | None = None,
+    _attempt: _Attempt | None = None,
 ) -> Fetch:
     """Return typed outcomes; every redirect consumes a caller's rate budget."""
     from catalog_core.identity import path as validate_path
@@ -243,11 +255,12 @@ async def _fetch(
         url += "?" + expected_query
     session = _session or Session(origin)
     require(session.origin == origin, "session origin mismatch")
-    started, requests, status = time.monotonic(), 0, None
+    attempt = _attempt if _attempt is not None else _Attempt()
+    status = None
 
     def result(outcome, body=b"", retry=None, error=None):
         return Fetch(
-            outcome, body, retry, status, error, requests, time.monotonic() - started
+            outcome, body, retry, status, error, attempt.requests, attempt.duration()
         )
 
     try:
@@ -306,7 +319,7 @@ async def _fetch(
                         "timeout": {"connect": 5, "read": 10, "write": 10, "pool": 1},
                     },
                 )
-                requests += 1
+                attempt.requests += 1
                 response = await session.transport.handle_async_request(request)
                 try:
                     status = response.status_code
@@ -356,8 +369,8 @@ async def _fetch(
                 finally:
                     await response.aclose()
     except AdmissionDeferred as exc:
-        exc.requests = requests
-        exc.duration_s = time.monotonic() - started
+        exc.requests = attempt.requests
+        exc.duration_s = attempt.duration()
         raise
     except httpx.PoolTimeout as exc:
         return result("local_resource", error=type(exc).__name__)

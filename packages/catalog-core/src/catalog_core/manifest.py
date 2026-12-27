@@ -13,7 +13,15 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from .identity import PROVIDERS
-from .json_codec import ContractError, dumps, fields, integer, loads, require
+from .json_codec import (
+    MAX_TIMESTAMP,
+    ContractError,
+    dumps,
+    fields,
+    integer,
+    loads,
+    require,
+)
 
 TABLE_LIMITS = {
     "title": 100000,
@@ -97,9 +105,9 @@ def validate_payload(p: dict) -> dict:
     )
     integer(p["revision"], 1)
     for name in ("published_at", "expires_at", "listing_checked_at"):
-        integer(p[name])
+        integer(p[name], maximum=MAX_TIMESTAMP)
     if p["oldest_active_check_at"] is not None:
-        integer(p["oldest_active_check_at"])
+        integer(p["oldest_active_check_at"], maximum=MAX_TIMESTAMP)
         require(
             p["oldest_active_check_at"] <= p["published_at"] + 300, "future observation"
         )

@@ -3,7 +3,7 @@
 import sqlite3
 
 from . import identity
-from .json_codec import require
+from .json_codec import MAX_TIMESTAMP, require
 from .magnet import MAX_COORDINATE
 
 
@@ -22,8 +22,16 @@ def validate(
         else:
             expected = int if declared_type == "INTEGER" else str
             require(type(value) is expected, "invalid stored type")
-            if name in ("observed_at", "checked_at", "first_seen_at"):
-                require(0 <= value <= published_at + 300, "invalid row timestamp")
+            if name in (
+                "observed_at",
+                "checked_at",
+                "first_seen_at",
+                "listing_checked_at",
+            ):
+                require(
+                    0 <= value <= min(MAX_TIMESTAMP, published_at + 300),
+                    "invalid row timestamp",
+                )
     if table == "title":
         require(
             row["media_type"] in {"series", "movie", "unknown"}, "invalid title kind"

@@ -6,7 +6,7 @@ import re
 import unicodedata
 from urllib.parse import quote, unquote, urlsplit
 
-from .json_codec import require
+from .json_codec import ContractError, require
 
 PROVIDERS = frozenset({"aniworld.to", "s.to", "megakino", "filmo.to"})
 LANGUAGES = frozenset({"de-dub", "en-dub", "de-sub", "en-sub"})
@@ -52,6 +52,26 @@ def path(value: str) -> str:
     result = quote(decoded.rstrip("/") or "/", safe="/-._~")
     require(len(result.encode()) <= 1024, "path too large")
     return result
+
+
+def validate_slug(value: str) -> None:
+    require(
+        type(value) is str
+        and 0 < len(value.encode()) <= 256
+        and not any(c in value for c in "/\\?#")
+        and value not in {".", ".."}
+        and not any(ord(c) < 32 or ord(c) == 127 for c in value),
+        "invalid slug",
+    )
+    # Worker discovery stores a path segment verbatim. Keep canonical escapes
+    # for titles with non-ASCII slugs while preserving the original grab value.
+    if "%" in value:
+        encoded = "/" + value
+        try:
+            canonical = path(encoded)
+        except (ContractError, UnicodeError) as exc:
+            raise ContractError("invalid slug") from exc
+        require(canonical == encoded, "invalid slug")
 
 
 def title_id(provider: str, anchor: str) -> str:

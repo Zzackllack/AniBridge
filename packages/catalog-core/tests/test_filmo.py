@@ -121,6 +121,38 @@ def test_stray_end_tag_does_not_close_a_provider_chip():
     assert all(validate(offer) == offer for offer in page.offers)
 
 
+def test_nested_quality_markup_retains_the_complete_label():
+    body = fixture("filmo-detail.html").replace(b"720p</span>", b"<b>720</b>p</span>")
+    page = parse(body, "detail", "/movies/example-film")
+    assert page.offers[0]["quality"]["labels"] == ["WEB", "720p"]
+    assert page.offers[0]["quality"]["resolution"] == 720
+
+
+def test_duplicate_language_labels_are_rejected():
+    body = fixture("filmo-detail.html").replace(
+        b'<span class="provider-row__lang">Japanese Sub / German Dub</span>',
+        b'<span class="provider-row__lang">Japanese Sub / German Dub</span>'
+        b'<span class="provider-row__lang">English</span>',
+        1,
+    )
+    with pytest.raises(ContractError, match="ambiguous Filmo offer language"):
+        parse(body, "detail", "/movies/example-film")
+
+
+def test_nested_provider_rows_cannot_relabel_the_outer_offer():
+    body = b"""<h1>Example</h1>
+    <div class="provider-row">
+      <span class="provider-row__lang">German</span>
+      <div class="provider-row">
+        <span class="provider-row__lang">Japanese</span>
+        <button data-provider-chip data-movie-link-id="42" aria-label="VOE"></button>
+      </div>
+      <button data-provider-chip data-movie-link-id="41" aria-label="VOE"></button>
+    </div>"""
+    with pytest.raises(ContractError, match="nested Filmo provider row"):
+        parse(body, "detail", "/movies/example")
+
+
 @pytest.mark.parametrize(
     ("label", "audio", "subtitles", "role"),
     [
@@ -229,6 +261,19 @@ def test_detail_rejects_missing_empty_or_oversized_offer_context(
         ),
         ("German Sub", ["und"], ["deu"], "unknown"),
         ("Japanese + German subtitles", ["jpn"], ["deu"], "unknown"),
+        (
+            "Japanese with German and English subtitles",
+            ["jpn"],
+            ["deu", "eng"],
+            "unknown",
+        ),
+        (
+            "Japanisch mit deutschen und englischen Untertiteln",
+            ["jpn"],
+            ["deu", "eng"],
+            "unknown",
+        ),
+        ("Ｅｎｇｌｉｓｈ Dub", ["eng"], None, "dubbed"),
         ("Sub: German, Audio: Japanese", ["jpn"], ["deu"], "unknown"),
         ("English Dub German Sub", ["eng"], ["deu"], "dubbed"),
         ("Korean Audio / German Subtitles", ["kor"], ["deu"], "unknown"),
@@ -297,6 +342,8 @@ def test_conflicting_quality_claims_stay_unknown() -> None:
         (["WEB"], "web", None),
         (["WEB", "DL"], "web", None),
         (["WEB-DL 1080p"], "webdl", 1080),
+        (["ＷＥＢ－ＤＬ １０８０ｐ"], "webdl", 1080),
+        (["WEB", "000p"], "web", None),
         (["Camera 720p"], "unknown", 720),
         (["720p and 1080p"], "unknown", None),
         (["WEB BluRay 720p"], "unknown", 720),

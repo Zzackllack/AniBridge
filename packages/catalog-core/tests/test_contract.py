@@ -402,6 +402,67 @@ def test_native_response_requires_coordinates_for_discovered_episode(tmp_path):
         response.check_request(request, "synthetic")
 
 
+@pytest.mark.parametrize(
+    ("model", "field", "value"),
+    [
+        ("response", "revision", 2**63),
+        ("response", "listing_checked_at", 253402300800),
+        ("response", "version", True),
+        ("row", "first_seen_at", 253402300800),
+        ("row", "observed_at", 253402300800),
+        ("title", "observed_at", 253402300800),
+        ("title_map", "checked_at", 253402300800),
+        ("episode_map", "checked_at", 253402300800),
+    ],
+)
+def test_wire_rejects_unrepresentable_numeric_fields(tmp_path, model, field, value):
+    _, response, row, title = native_fixture_response(tmp_path)
+    original = {
+        "response": response,
+        "row": row,
+        "title": title,
+        "title_map": title.mappings[0],
+        "episode_map": row.mappings[0],
+    }[model]
+    data = {**original.model_dump(), field: value}
+    if field == "first_seen_at":
+        data["observed_at"] = value
+    with pytest.raises(ValueError, match=field):
+        type(original).model_validate(data)
+
+
+def test_wire_title_requires_a_canonical_identity_anchor(tmp_path):
+    _, _, _, title = native_fixture_response(tmp_path)
+    with pytest.raises(ValueError, match="invalid title metadata"):
+        Title.model_validate(
+            {**title.model_dump(), "identity_anchor": title.identity_anchor + "/"}
+        )
+
+
+def test_wire_title_rejects_ambiguous_mappings(tmp_path):
+    _, _, _, title = native_fixture_response(tmp_path)
+    mapping = title.mappings[0].model_dump()
+    with pytest.raises(ValueError, match="duplicate title mapping"):
+        Title.model_validate({**title.model_dump(), "mappings": [mapping, mapping]})
+
+
+def test_native_response_rejects_conflicting_provider_entity_metadata(tmp_path):
+    request, response, row, _ = native_fixture_response(tmp_path)
+    # Two languages of one entity may have different release timestamps, but
+    # the materialized entity must have one set of source coordinates.
+    second = Row.model_validate(
+        {
+            **row.model_dump(),
+            "release_id": identity.release_id(row.provider, row.entity_id, "en-dub"),
+            "language": "en-dub",
+            "native_episode": 3,
+        }
+    )
+    response = response.model_copy(update={"total": 2, "rows": [row, second]})
+    with pytest.raises(ValueError, match="conflicting entity metadata"):
+        response.check_request(request, "synthetic")
+
+
 def test_titles_are_discovery_not_a_pagination_stream(tmp_path):
     with pytest.raises(ValueError, match="titles do not paginate"):
         Request(operation="titles", params={"t": "search", "q": "x"}, offset=1)
