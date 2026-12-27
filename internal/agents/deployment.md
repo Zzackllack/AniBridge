@@ -70,8 +70,8 @@ stage. Collector and publisher connections can write the same WAL. Keep the
 support for the attached ledger. On update, verify the upstream archive's
 SHA3-256 against the [download page](https://sqlite.org/download.html), refresh
 the URL, directory and BuildKit SHA256 together, and run publication and
-restore tests in the final image. Check Python's linked version there because
-subprocesses strip loader environment variables.
+restore tests in the final image. Check Python's linked version there without
+relying on a shell's loader environment variables.
 
 Check an existing worker's explicit `bind_host` before upgrading: the hardened
 default is loopback, while older container configurations may omit the setting

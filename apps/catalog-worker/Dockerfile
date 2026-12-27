@@ -29,8 +29,8 @@ RUN UV_PROJECT_ENVIRONMENT=/test-deps uv sync --frozen --only-dev --no-install-p
 FROM python:3.14.8-slim@sha256:fbecd461fc72d21b2143c6eaba25143738079154a6d0ea3da3aec724f50eed4a AS runtime
 WORKDIR /app
 COPY --from=sqlite /libsqlite3.so.0 /opt/sqlite/
-# Child environments deliberately strip loader variables. Register the library
-# ahead of the distro's multiarch directory for the publisher as well.
+# Register the library ahead of the distro's multiarch directory so even
+# a publisher with a minimal environment loads the patched version.
 RUN echo /opt/sqlite > /etc/ld.so.conf.d/00-sqlite.conf && ldconfig \
     && python -c 'import sqlite3; assert sqlite3.sqlite_version_info >= (3, 51, 3)'
 ARG PILOT_COMMIT=unknown
