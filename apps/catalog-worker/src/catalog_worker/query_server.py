@@ -7,6 +7,7 @@ import logging
 import sqlite3
 import threading
 import time
+from collections.abc import Collection
 from pathlib import Path
 from typing import ClassVar
 
@@ -15,7 +16,7 @@ from catalog_core.json_codec import ContractError, loads
 from catalog_core.protocol import MAX_RESPONSE, Request
 from fastapi import FastAPI
 from fastapi import Request as HTTPRequest
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
 from .query_reader import execute
@@ -111,6 +112,7 @@ def create_app(
     root: Path,
     token: str,
     *,
+    providers: Collection[str] | None = None,
     now: int | None = None,
     rate: float = 200,
     burst: int = 256,
@@ -118,6 +120,7 @@ def create_app(
     """Serve only the operator-owned read catalog; queries never collect."""
     if len(token) < 16:
         raise ValueError("use a token of at least 16 characters")
+    enabled = frozenset(providers) if providers is not None else None
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     admission = Admission(rate, burst)
     app.state.admission = admission
@@ -132,7 +135,7 @@ def create_app(
         )
 
     @app.post("/catalog/v1/query")
-    async def metadata(http: HTTPRequest) -> JSONResponse:
+    async def metadata(http: HTTPRequest) -> Response:
         if not hmac.compare_digest(
             http.headers.get("authorization", "").encode(), ("Bearer " + token).encode()
         ):
@@ -175,19 +178,19 @@ def create_app(
             async with asyncio.timeout(3):
                 body = bytearray()
                 async for chunk in http.stream():
-                    body.extend(chunk)
-                    if len(body) > 16384:
+                    if len(body) + len(chunk) > 16384:
                         return error(413, "request_too_large")
+                    body.extend(chunk)
                 request = Request.model_validate(loads(bytes(body), 16384))
                 validated = True
+                if enabled is not None and request.provider not in enabled:
+                    return error(503, "catalog_unavailable")
                 operation = request.operation
                 client = http.client.host if http.client else "unknown"
                 if not admission.enter(client, operation):
                     return error(429, "admission_busy")
                 admitted = True
-                # to_thread prevents SQLite from blocking unrelated HTTP. On
-                # timeout/disconnect the progress handler stops SQL, and the slot
-                # remains owned until the thread has actually settled.
+                # The progress handler stops SQL on timeout or disconnect.
                 work = asyncio.create_task(
                     asyncio.to_thread(
                         execute,
@@ -208,8 +211,10 @@ def create_app(
                     return error(503, "response_too_large")
                 app.state.completed += 1
                 app.state.bytes += len(raw)
-                return JSONResponse(
-                    response.model_dump(), headers={"Cache-Control": "no-store"}
+                return Response(
+                    content=raw,
+                    media_type="application/json",
+                    headers={"Cache-Control": "no-store"},
                 )
         except (ValidationError, ContractError, ValueError) as exc:
             if isinstance(exc, ContractError) and str(exc) == "query_too_broad":
@@ -229,7 +234,17 @@ def create_app(
             if work is not None:
                 try:
                     await asyncio.shield(work)
-                except Exception, asyncio.CancelledError:  # noqa: BLE001,S110 -- cancellation settles SQL; no raw query diagnostics
+                except asyncio.CancelledError:
+                    # A second cancellation can interrupt the shielded wait.
+                    # Keep the slot charged while the thread still owns it.
+                    def release_when_settled(task: asyncio.Task) -> None:
+                        if not task.cancelled():
+                            task.exception()
+                        admission.leave(client, operation)
+
+                    work.add_done_callback(release_when_settled)
+                    raise
+                except Exception:  # noqa: BLE001,S110 -- work.result() handles errors from the main wait
                     pass
             if admitted:
                 admission.leave(client, operation)

@@ -14,7 +14,7 @@ from catalog_core import schema
 from catalog_core.compact import release_summary
 from catalog_core.diagnostics import phase
 from catalog_core.files import ProcessLock, atomic_write, fsync_directory
-from catalog_core.json_codec import dumps, loads, require
+from catalog_core.json_codec import INT64_MAX, dumps, integer, loads, require
 from catalog_core.manifest import TABLE_LIMITS
 from catalog_core.validation_scope import capture, captured
 
@@ -27,6 +27,7 @@ from .storage import check
 
 # Leave time for active readers to finish their separate SQL budgets.
 PUBLICATION_LOCK_WAIT_S = 10
+MAX_POINTER_BYTES = 65536
 
 
 @contextmanager
@@ -55,6 +56,23 @@ def provider_root(root: Path, provider: str) -> Path:
 
 
 DATABASE_NAME = re.compile(r"read-[0-9a-f]{64}\.sqlite")
+POINTER_TEMP_NAME = re.compile(r"\.current\.json\.[0-9a-f]{32}\.tmp")
+
+
+def read_pointer(root: Path) -> dict:
+    with (root / "current.json").open("rb") as stream:
+        metadata = loads(stream.read(MAX_POINTER_BYTES + 1), MAX_POINTER_BYTES)
+    require(isinstance(metadata, dict), "invalid catalog pointer")
+    return metadata
+
+
+def database_name(metadata: dict) -> str:
+    name = metadata.get("database")
+    require(
+        isinstance(name, str) and DATABASE_NAME.fullmatch(name) is not None,
+        "invalid read database",
+    )
+    return name
 
 
 def database_file(root: Path, metadata: dict) -> Path:
@@ -64,15 +82,17 @@ def database_file(root: Path, metadata: dict) -> Path:
     pointer must not let the read path open private worker state (or follow a
     symlink) under a read-only SQLite connection.
     """
-    require(isinstance(metadata, dict), "invalid read database")
-    name = metadata.get("database")
-    require(
-        isinstance(name, str) and DATABASE_NAME.fullmatch(name) is not None,
-        "invalid read database",
-    )
-    path = root / name
+    path = root / database_name(metadata)
     require(not path.is_symlink() and path.is_file(), "unsafe read database")
     return path
+
+
+def obsolete_files(root: Path, keep: str | None) -> Iterator[Path]:
+    for path in root.iterdir():
+        if path.name != keep and (
+            DATABASE_NAME.fullmatch(path.name) or POINTER_TEMP_NAME.fullmatch(path.name)
+        ):
+            yield path
 
 
 def publish(config: Config, state: State, now: int, *, full: bool = False) -> dict:
@@ -81,15 +101,36 @@ def publish(config: Config, state: State, now: int, *, full: bool = False) -> di
     root.mkdir(parents=True, exist_ok=True)
     owner = ProcessLock(root / "publish.lock")
     try:
-        return _publish(config, state, now, full=full)
+        try:
+            previous = read_pointer(root)
+        except FileNotFoundError:
+            revision, active = 1, None
+            reclaim = True
+        else:
+            revision = integer(previous.get("revision"), 1, INT64_MAX - 1) + 1
+            active = previous.get("database")
+            # A full export can still repair a damaged pointer. Until then,
+            # leave candidates alone if the active name cannot be determined.
+            reclaim = isinstance(active, str) and DATABASE_NAME.fullmatch(active)
+        abandoned = list(obsolete_files(root, active)) if reclaim else []
+        if abandoned:
+            with lease(root, write=True, deadline_s=PUBLICATION_LOCK_WAIT_S):
+                # The last attempt may have exited after replacing the pointer
+                # but before syncing it. Persist the observed pointer before
+                # removing the artifact an older pointer could still refer to.
+                fsync_directory(root)
+                for path in abandoned:
+                    path.unlink()
+        return _publish(config, state, now, revision, full=full)
     finally:
         owner.close()
 
 
-def _publish(config: Config, state: State, now: int, *, full: bool = False) -> dict:
+def _publish(
+    config: Config, state: State, now: int, revision: int, *, full: bool = False
+) -> dict:
     """Export metadata only. No signed/compressed consumer artifact is built."""
     root = provider_root(config.output_dir, state.provider)
-    root.mkdir(parents=True, exist_ok=True)
     # SQLite unlinks sort files while they remain open. Keep them under the
     # charged worker root so storage.used can account for their /proc descriptors.
     os.environ["SQLITE_TMPDIR"] = str(config.state_dir)
@@ -156,7 +197,7 @@ def _publish(config: Config, state: State, now: int, *, full: bool = False) -> d
         destination.unlink(missing_ok=True)
         if not incremental:
             raise
-        return _publish(config, state, now, full=True)
+        return _publish(config, state, now, revision, full=True)
     except BaseException:
         db.close()
         destination.unlink(missing_ok=True)
@@ -167,7 +208,7 @@ def _publish(config: Config, state: State, now: int, *, full: bool = False) -> d
         metadata = {
             "provider": state.provider,
             "source_id": config.source_id,
-            "revision": 1,
+            "revision": revision,
             "catalog_schema_version": schema_version,
             "identity_version": 2 if schema_version == 3 else 1,
             "published_at": now,
@@ -188,29 +229,25 @@ def _publish(config: Config, state: State, now: int, *, full: bool = False) -> d
         )
         with destination.open("rb") as stream:
             os.fsync(stream.fileno())
+        metadata["database"] = f"read-{digest}.sqlite"
+        target = root / metadata["database"]
+        pointer = dumps(metadata)
+        require(len(pointer) <= MAX_POINTER_BYTES, "catalog pointer too large")
         with (
             phase("publication_lock"),
             lease(root, write=True, deadline_s=PUBLICATION_LOCK_WAIT_S),
             phase("publication"),
         ):
-            previous = (
-                loads((root / "current.json").read_bytes(), 65536)
-                if (root / "current.json").exists()
-                else {}
-            )
-            metadata["revision"] = previous.get("revision", 0) + 1
-            # The pointer is the sole commit point. A crash leaves either the old
-            # complete version or an unreferenced owned file for later cleanup.
-            metadata["database"] = f"read-{digest}.sqlite"
-            target = root / metadata["database"]
+            # The pointer is the sole commit point. Sync the new name before the
+            # pointer can reference it. atomic_write then makes the pointer
+            # durable before any obsolete catalog can be unlinked.
             # Replacing identical bytes also repairs an existing corrupted file.
             # The exclusive lease ensures no reader still owns the old inode.
             os.replace(destination, target)
-            atomic_write(root / "current.json", dumps(metadata))
             fsync_directory(root)
-            for old in root.glob("read-*.sqlite"):
-                if old.name != metadata["database"]:
-                    old.unlink()
+            atomic_write(root / "current.json", pointer)
+            for old in obsolete_files(root, target.name):
+                old.unlink()
         acknowledge(
             state.db,
             snapshot.generation,
@@ -227,7 +264,7 @@ def _publish(config: Config, state: State, now: int, *, full: bool = False) -> d
 def verify(root: Path) -> dict:
     """One startup digest check, never a full file read per search."""
     with lease(root):
-        metadata = loads((root / "current.json").read_bytes(), 65536)
+        metadata = read_pointer(root)
         with database_file(root, metadata).open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         if digest != metadata["artifact"]["sqlite_sha256"]:

@@ -315,7 +315,11 @@ def main() -> None:
             if (root / "current.json").exists():
                 verify(root)
         uvicorn.run(
-            create_app(config.output_dir, args.token_file.read_text().strip()),
+            create_app(
+                config.output_dir,
+                args.token_file.read_text().strip(),
+                providers=config.providers,
+            ),
             host=config.bind_host,
             port=config.bind_port,
             access_log=False,

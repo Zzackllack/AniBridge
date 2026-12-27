@@ -391,6 +391,60 @@ def test_sql_cancellation_settles_before_releasing_admission(tmp_path, monkeypat
     asyncio.run(run())
 
 
+def test_repeated_cancellation_keeps_admission_until_sql_settles(tmp_path, monkeypatch):
+    import threading
+
+    from catalog_worker import query_server
+
+    running = threading.Event()
+    cancelled = threading.Event()
+    settle = threading.Event()
+
+    def expensive(root, request, now, cancel):
+        running.set()
+        assert cancel.wait(5)
+        cancelled.set()
+        assert settle.wait(5)
+        raise OSError("controlled cancellation")
+
+    monkeypatch.setattr(query_server, "execute", expensive)
+    app = create_app(tmp_path, TOKEN)
+
+    async def run():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as http:
+            task = asyncio.create_task(
+                http.post(
+                    "/catalog/v1/query",
+                    json={
+                        "operation": "recent",
+                        "params": {"t": "search"},
+                        "limit": 100,
+                    },
+                    headers={"Authorization": "Bearer " + TOKEN},
+                )
+            )
+            try:
+                assert await asyncio.to_thread(running.wait, 2)
+                task.cancel()
+                assert await asyncio.to_thread(cancelled.wait, 2)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                assert app.state.admission.active == 1
+                assert app.state.admission.operations["recent"] == 1
+            finally:
+                settle.set()
+            async with asyncio.timeout(2):
+                while app.state.admission.active:
+                    await asyncio.sleep(0.005)
+            assert not app.state.admission.client_active
+            assert app.state.admission.operations["recent"] == 0
+
+    asyncio.run(run())
+
+
 def test_service_broad_query_remains_a_caller_error(tmp_path):
     from catalog_core.query_client import QueryTooBroad
 
@@ -715,19 +769,28 @@ def test_titles_aliases_and_mappings_use_batched_queries(tmp_path):
 
 
 def test_title_projection_caps_aliases_at_protocol_limit(tmp_path):
-    from catalog_worker.query_reader import titles
+    from catalog_worker.query_reader import execute, titles
 
-    state, _config = seed(tmp_path)
+    state, config = seed(tmp_path)
     try:
         tid = state.db.execute("SELECT title_id FROM title LIMIT 1").fetchone()[0]
         with state.db:
             state.db.executemany(
                 "INSERT INTO alias VALUES(?,?,?)",
-                [(tid, f"{rank:03}", f"Alias {rank}") for rank in range(40)],
+                [(tid, f"alias {rank:03}", f"Alias {rank:03}") for rank in range(40)],
             )
         projected = titles(state.db, {tid}, "aniworld.to")
         assert len(projected[0].aliases) == 32
-        assert projected[0].aliases == [f"Alias {rank}" for rank in range(32)]
+        assert projected[0].aliases == [f"Alias {rank:03}" for rank in range(32)]
+        publish(config, state, NOW + 1)
+        discovery = execute(
+            config.output_dir,
+            Request(operation="titles", params={"t": "search", "q": "Alias 039"}),
+            NOW,
+        )
+        assert discovery.total == 1
+        assert discovery.titles[0].aliases[0] == "Alias 039"
+        assert len(discovery.titles[0].aliases) == 32
     finally:
         state.close()
 

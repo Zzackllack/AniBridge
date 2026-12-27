@@ -1,12 +1,11 @@
 """Verify a previous admission receipt before reusing any validated row proof."""
 
 import hashlib
-import re
 from pathlib import Path
 
 from catalog_core import schema
 from catalog_core.diagnostics import phase
-from catalog_core.json_codec import dumps, loads
+from catalog_core.json_codec import dumps
 
 from .config import Config
 from .state import State
@@ -32,26 +31,21 @@ def clone(
     config: Config, state: State, root: Path, destination: Path, now: int
 ) -> bool:
     """Missing/stale/tampered bases use full export and full independent admission."""
-    from .read_catalog import lease
+    from .read_catalog import database_file, lease, read_pointer
 
     stored = state.db.execute("SELECT receipt FROM publication_meta").fetchone()[0]
     if not stored:
         return False
     try:
         with phase("clone"), lease(root):
-            metadata = loads((root / "current.json").read_bytes(), 65536)
+            metadata = read_pointer(root)
             if (
                 stored != receipt(config, metadata)
                 or metadata["catalog_schema_version"] != 2
                 or metadata["published_at"] > now
             ):
                 return False
-            name = metadata["database"]
-            if not re.fullmatch(r"read-[0-9a-f]{64}\.sqlite", name):
-                return False
-            source = root / name
-            if source.is_symlink():
-                return False
+            source = database_file(root, metadata)
             digest = hashlib.sha256()
             with source.open("rb") as original, destination.open("xb") as output:
                 while chunk := original.read(1024 * 1024):
@@ -61,6 +55,6 @@ def clone(
                 destination.unlink()
                 return False
             return True
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         destination.unlink(missing_ok=True)
         return False

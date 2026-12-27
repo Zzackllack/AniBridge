@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from catalog_core import query, schema
-from catalog_core.json_codec import ContractError, loads, require
+from catalog_core.json_codec import ContractError, require
 from catalog_core.protocol import (
     TITLE_ALIAS_LIMIT,
     Request,
@@ -19,7 +19,7 @@ from catalog_core.protocol import (
     request_digest,
 )
 
-from .read_catalog import database_file, lease, provider_root
+from .read_catalog import database_file, lease, provider_root, read_pointer
 
 
 class CancelConnection:
@@ -47,7 +47,9 @@ class ReadStore:
         yield {self.providers[0]: (self.db, self.metadata)}, None
 
 
-def titles(db: sqlite3.Connection, ids: set[str], provider: str) -> list[Title]:
+def titles(
+    db: sqlite3.Connection, ids: set[str], provider: str, *, text: str = ""
+) -> list[Title]:
     if not ids:
         return []
     placeholders = ",".join("?" for _ in ids)
@@ -62,14 +64,17 @@ def titles(db: sqlite3.Connection, ids: set[str], provider: str) -> list[Title]:
         return []
     aliases: dict[str, list[str]] = defaultdict(list)
     # One grouped query replaces two lookups per title (400 round trips for a
-    # 200-title discovery page). The protocol accepts at most 32 aliases.
+    # 200-title discovery page). Keep a matching alias inside the protocol cap
+    # so the client can apply the same text filter after local corrections.
+    alias_order = "(search_key LIKE ?) DESC,search_key" if text else "search_key"
+    alias_params = (text + "%", *values) if text else tuple(values)
     for title_id, alias in db.execute(
         "SELECT title_id,display_alias FROM ("
         "SELECT title_id,display_alias,row_number() OVER "
-        "(PARTITION BY title_id ORDER BY search_key) AS rank "
+        f"(PARTITION BY title_id ORDER BY {alias_order}) AS rank "
         f"FROM alias WHERE title_id IN ({placeholders})"
-        f") WHERE rank<={TITLE_ALIAS_LIMIT} ORDER BY title_id,rank",
-        values,
+        ") WHERE rank<=? ORDER BY title_id,rank",
+        (*alias_params, TITLE_ALIAS_LIMIT),
     ):
         aliases[title_id].append(alias)
     mappings: dict[str, list[dict]] = defaultdict(list)
@@ -98,8 +103,8 @@ def execute(
         # Publisher lock wait is bounded separately; only catalog work consumes
         # this request's SQL budget.
         deadline = time.monotonic() + 2
-        metadata = loads((root / "current.json").read_bytes(), 65536)
-        require(metadata["provider"] == request.provider, "provider_unavailable")
+        metadata = read_pointer(root)
+        require(metadata.get("provider") == request.provider, "provider_unavailable")
         db = schema.connect(database_file(root, metadata))
         try:
 
@@ -124,7 +129,7 @@ def execute(
                         )
                     )
                 require(len(selected) <= 200, "query_too_broad")
-                title_rows = titles(db, selected, request.provider)
+                title_rows = titles(db, selected, request.provider, text=parsed.text)
                 total = len(title_rows)
             else:
                 selected = (

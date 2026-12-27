@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from catalog_core import schema
+from catalog_core import files, schema
 from test_query import NOW, seed
 
 from catalog_worker import read_catalog
@@ -412,6 +412,100 @@ def test_journal_rolls_back_with_source_and_ack_crash_rebuilds_safely(
         state.db.execute("SELECT count(*) FROM publication_change").fetchone()[0] == 0
     )
     state.close()
+
+
+def test_new_catalog_name_is_durable_before_the_pointer_changes(tmp_path, monkeypatch):
+    state, config = seed(tmp_path)
+    root = config.output_dir
+    original_pointer = (root / "current.json").read_bytes()
+    durable_names = set()
+    original_sync = read_catalog.fsync_directory
+    original_write = read_catalog.atomic_write
+
+    def sync(path):
+        original_sync(path)
+        if path == root and (root / "current.json").read_bytes() == original_pointer:
+            durable_names.update(p.name for p in root.glob("read-*.sqlite"))
+
+    def write(path, data):
+        assert json.loads(data)["database"] in durable_names
+        original_write(path, data)
+
+    try:
+        with state.db:
+            state.db.execute("UPDATE release SET observed_at=observed_at+1")
+        monkeypatch.setattr(read_catalog, "fsync_directory", sync)
+        monkeypatch.setattr(read_catalog, "atomic_write", write)
+        result = read_catalog.publish(config, state, NOW + 1)
+        assert read_catalog.verify(root) == result
+    finally:
+        state.close()
+
+
+@pytest.mark.parametrize("after_replace", [False, True], ids=["write", "sync"])
+def test_failed_pointer_write_reclaims_only_orphans_before_next_quota_check(
+    tmp_path, monkeypatch, after_replace
+):
+    state, config = seed(tmp_path)
+    root = config.output_dir
+    before = read_catalog.verify(root)
+    unmanaged = root / "read-operator-audit.sqlite"
+    unmanaged.write_bytes(b"operator-owned")
+
+    def fail_pointer_write(*args):
+        raise OSError("controlled pointer write failure")
+
+    try:
+        with state.db:
+            state.db.execute("UPDATE release SET observed_at=observed_at+1")
+        with monkeypatch.context() as patch:
+            if after_replace:
+                # Only fail atomic_write's sync, after the pointer rename.
+                patch.setattr(files, "fsync_directory", fail_pointer_write)
+            else:
+                patch.setattr(read_catalog, "atomic_write", fail_pointer_write)
+            with pytest.raises(OSError, match="controlled pointer write failure"):
+                read_catalog.publish(config, state, NOW + 1)
+        active = read_catalog.verify(root)
+        assert active["revision"] == before["revision"] + int(after_replace)
+        before_recovery = set(root.glob("read-*.sqlite"))
+        assert {unmanaged, root / before["database"], root / active["database"]} <= (
+            before_recovery
+        )
+        assert len(before_recovery) == 3
+        assert state.meta()["published_at"] == NOW
+        # A killed pointer writer can leave its atomic-write temporary too.
+        pending_pointer = root / (".current.json." + "a" * 32 + ".tmp")
+        pending_pointer.write_bytes(b"unfinished commit")
+        original_check = read_catalog.check
+        original_sync = read_catalog.fsync_directory
+        synced_before_reclaim = False
+
+        def sync(path):
+            nonlocal synced_before_reclaim
+            original_sync(path)
+            if path == root and pending_pointer.exists():
+                assert set(root.glob("read-*.sqlite")) == before_recovery
+                synced_before_reclaim = True
+
+        def check(config, **options):
+            if options.get("startup"):
+                assert synced_before_reclaim
+                assert set(root.glob("read-*.sqlite")) == {
+                    unmanaged,
+                    root / active["database"],
+                }
+                assert not pending_pointer.exists()
+            return original_check(config, **options)
+
+        monkeypatch.setattr(read_catalog, "fsync_directory", sync)
+        monkeypatch.setattr(read_catalog, "check", check)
+        latest = read_catalog.publish(config, state, NOW + 2)
+        assert latest["revision"] == active["revision"] + 1
+        assert read_catalog.verify(root) == latest
+        assert unmanaged.read_bytes() == b"operator-owned"
+    finally:
+        state.close()
 
 
 def test_external_stage_writer_invalidates_reused_validation(tmp_path, monkeypatch):
