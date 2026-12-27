@@ -12,6 +12,7 @@ def test_executor_passes_runtime_settings_without_api_credentials(
     tmp_path, monkeypatch
 ):
     settings = {
+        "HOME": str(tmp_path / "existing-home"),
         "PYTHONPATH": str(tmp_path),
         "SSL_CERT_FILE": str(tmp_path / "ca.pem"),
     }

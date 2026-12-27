@@ -57,6 +57,15 @@ class SubprocessExecutor:
         diagnostic: Path | None = None,
         job_id: str | None = None,
     ) -> int:
+        # glibc's per-thread arenas can exhaust the 256 MiB address limit
+        # while the upstream parser starts its pool.
+        env = child_environment(
+            MALLOC_ARENA_MAX="1", ANIBRIDGE_SUPERVISOR_PID=str(os.getpid())
+        )
+        # AniWorld evaluates Path.home() even with ANIWORLD_INSTALL_FOLDER
+        # set. Numeric Docker users need the inherited path for that lookup.
+        if "HOME" in os.environ:
+            env["HOME"] = os.environ["HOME"]
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
@@ -66,13 +75,7 @@ class SubprocessExecutor:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
-            # Upstream parser imports start pool-maintenance threads. glibc's
-            # per-thread arena reservations otherwise exhaust RLIMIT_AS before
-            # any media work. Limit arenas, keeping the 256-MiB cap unchanged.
-            env=child_environment(
-                MALLOC_ARENA_MAX="1",
-                ANIBRIDGE_SUPERVISOR_PID=str(os.getpid()),
-            ),
+            env=env,
         )
         started = changed_at = time.monotonic()
         previous = None
