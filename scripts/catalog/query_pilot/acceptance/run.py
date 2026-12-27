@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import httpx
+from catalog_core import magnet
 
 
 def digest(path: Path) -> str:
@@ -44,7 +45,52 @@ def env_value(path: Path, name: str) -> str | None:
     return None
 
 
-def main() -> None:
+def login(api: httpx.Client) -> dict:
+    assert api.get("/api/v2/torrents/info").status_code == 403
+    auth = json.loads(Path("/auth/qbit.json").read_text())
+    assert set(auth) == {"username", "password"}
+    response = api.post("/api/v2/auth/login", data=auth)
+    assert response.status_code == 200 and "SID" in api.cookies
+    return auth
+
+
+def swapped_grab(api: httpx.Client) -> tuple[str, str]:
+    """Cross-check both sides of the permutation before trusting Sonarr's grab."""
+    selected = []
+    for canonical, native in ((1, 2), (2, 1)):
+        response = api.get(
+            "/torznab/api",
+            params={"t": "tvsearch", "tvdbid": 81189, "season": 1, "ep": canonical},
+        )
+        response.raise_for_status()
+        items = ET.fromstring(response.content).findall("./channel/item")
+        assert len(items) == 2
+        for item in items:
+            uri = item.findtext("link")
+            infohash, payload, label = magnet.decode(uri)
+            assert payload["native_episode"] == native and payload["native_season"] == 1
+            assert payload["canonical"] == {
+                "namespace": "tvdb",
+                "external_id": "81189",
+                "season": 1,
+                "episode": canonical,
+            }
+            assert f".S01E{canonical:02d}." in label
+            if canonical == 1 and payload["language"] == "en-sub":
+                selected.append((infohash, uri))
+    assert len(selected) == 1
+    return selected[0]
+
+
+def check_moved(api: httpx.Client, row: dict) -> None:
+    assert row["progress"] == 1 and row["state"] == "pausedUP"
+    assert row["anibridge_output_missing"] and not row["content_path"]
+    files = api.get("/api/v2/torrents/files", params={"hash": row["hash"]})
+    files.raise_for_status()
+    assert files.json() == []
+
+
+def main(*, numbering_move: bool) -> None:
     source_id = env_value(Path("/config/client.env"), "CATALOG_SOURCE_ID")
     assert source_id == "private-fixture", "fresh generated project required"
     assert Path("/generated/generated.mp4").is_file()
@@ -58,6 +104,9 @@ def main() -> None:
                 return False
 
         wait(ready, 60)
+        auth = login(api) if numbering_move else {"username": "", "password": ""}
+        if numbering_move:
+            expected_hash, _ = swapped_grab(api)
 
         def jobs() -> list[dict]:
             response = api.get("/api/v2/torrents/info")
@@ -123,8 +172,7 @@ def main() -> None:
                     "port": 8000,
                     "useSsl": False,
                     "urlBase": "",
-                    "username": "",
-                    "password": "",
+                    **auth,
                     "tvCategory": "acceptance",
                     "initialState": 0,
                 },
@@ -139,7 +187,7 @@ def main() -> None:
             call("POST", "/downloadclient/test", template)
             call("POST", "/downloadclient", template)
             settings = call("GET", "/config/downloadclient")
-            settings["enableCompletedDownloadHandling"] = True
+            settings["enableCompletedDownloadHandling"] = not numbering_move
             call("PUT", "/config/downloadclient", settings)
             call("POST", "/rootfolder", {"path": "/library"})
             series = next(
@@ -227,8 +275,14 @@ def main() -> None:
             )
             output = Path(row["content_path"])
             assert output.is_file() and output.is_relative_to(Path("/downloads"))
-            assert output.with_name(".verified-output.json").is_file()
+            receipt = json.loads(output.with_name(".verified-output.json").read_text())
             output_digest = digest(output)
+            assert (
+                receipt["sha256"] == output_digest
+                and receipt["size"] == output.stat().st_size
+            )
+            if numbering_move:
+                assert row["hash"] == expected_hash
             with sqlite3.connect(
                 "file:/data/anibridge_jobs.db?mode=ro", uri=True
             ) as db:
@@ -251,7 +305,22 @@ def main() -> None:
             }
             assert all(event["process"] == "job_child.py" for event in events)
 
-            command = call("POST", "/command", {"name": "RefreshMonitoredDownloads"})
+            native = 2 if numbering_move else 1
+            assert {
+                event["path"] for event in events if event["input"] == "provider"
+            } == {
+                ("/serie" if os.environ.get("CATALOG_SITES") == "s.to" else "/anime")
+                + f"/generated-client-fixture/staffel-1/episode-{native}"
+            }
+            scan = {"name": "RefreshMonitoredDownloads"}
+            if numbering_move:
+                scan = {
+                    "name": "DownloadedEpisodesScan",
+                    "path": str(output),
+                    "downloadClientId": row["hash"].upper(),
+                    "importMode": "Move",
+                }
+            command = call("POST", "/command", scan)
 
             def refreshed() -> dict | None:
                 record = call("GET", "/command/" + str(command["id"]))
@@ -281,6 +350,11 @@ def main() -> None:
                 Path("/library")
             )
             assert digest(destination) == output_digest
+            if numbering_move:
+                assert not output.exists()
+                check_moved(api, jobs()[0])
+            else:
+                assert output.is_file()
             probe = subprocess.run(
                 [
                     "ffprobe",
@@ -308,6 +382,8 @@ def main() -> None:
                 "job_status": "completed",
                 "attempts": 1,
                 "qbit_progress": 1,
+                "numbering_move": numbering_move,
+                "native_episode": native,
                 "imported_episode": "TVDB 81189 S01E01",
                 "library_file": str(destination),
                 "media": "generated test pattern/sine",
@@ -343,15 +419,25 @@ def verify_restart() -> None:
                 return False
 
         wait(ready, 30)
+        if result["numbering_move"]:
+            login(api)
+            expected_hash, uri = swapped_grab(api)
+            assert expected_hash == result["hash"]
+            retry = api.post(
+                "/api/v2/torrents/add", data={"urls": uri, "category": "acceptance"}
+            )
+            assert retry.status_code == 200 and retry.text == "Ok."
         for _ in range(3):
             response = api.get("/api/v2/torrents/info")
             response.raise_for_status()
             rows = response.json()
             assert len(rows) == 1 and rows[0]["hash"] == result["hash"]
             row = rows[0]
-            assert row["progress"] == 1 and row["state"] in {"pausedUP", "missingFiles"}
-            if row["state"] == "missingFiles":
-                assert row["anibridge_output_missing"] and not row["content_path"]
+            assert row["progress"] == 1 and row["state"] == "pausedUP"
+            if result["numbering_move"]:
+                check_moved(api, row)
+            else:
+                assert Path(row["content_path"]).is_file()
             with sqlite3.connect(
                 "file:/data/anibridge_jobs.db?mode=ro", uri=True
             ) as db:
@@ -381,5 +467,8 @@ def verify_restart() -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify-restart", action="store_true")
+    parser.add_argument("--numbering-move", action="store_true")
     args = parser.parse_args()
-    verify_restart() if args.verify_restart else main()
+    verify_restart() if args.verify_restart else main(
+        numbering_move=args.numbering_move
+    )

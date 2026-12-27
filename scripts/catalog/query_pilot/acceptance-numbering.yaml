@@ -1,0 +1,9 @@
+# Use a fresh project. Canonical S01E01 resolves to native S01E02 and vice versa.
+services:
+  init:
+    command: [/config, --swap-first-two]
+  api:
+    env_file:
+      - ${TV_ACCEPTANCE_ENV_FILE:?Set TV_ACCEPTANCE_ENV_FILE to a private fixture env file}
+    volumes:
+      - ${TV_ACCEPTANCE_AUTH_FILE:?Set TV_ACCEPTANCE_AUTH_FILE to private fixture credentials}:/auth/qbit.json:ro

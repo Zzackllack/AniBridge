@@ -6,7 +6,6 @@ resolve(), transfer(), SubprocessExecutor, job children, outcomes or DB writes.
 """
 
 import json
-import os
 import sys
 import time
 from collections.abc import Iterator
@@ -17,13 +16,12 @@ import httpx
 from app.core.downloader import provider_policy
 
 MEDIA = Path("/generated/generated.mp4")
-PROVIDER = os.environ.get("CATALOG_SITES", "aniworld.to")
-EPISODE = (
-    "/serie" if PROVIDER == "s.to" else "/anime/stream"
-) + "/generated-client-fixture/staffel-1/episode-1"
 URLS = {
-    "https://fixture.invalid"
-    + EPISODE.replace("/anime/stream/", "/anime/"): "provider",
+    **{
+        f"https://fixture.invalid/{kind}/generated-client-fixture/staffel-1/episode-{n}": "provider"
+        for kind in ("anime", "serie")
+        for n in (1, 2)
+    },
     "https://fixture.invalid/player": "player",
     "https://media.fixture.invalid/generated.mp4": "media",
 }
@@ -43,17 +41,22 @@ def validate(url: str, **kwargs: object) -> tuple[str, int, str]:
         assert host is not None
         return host, 443, ADDRESS
     if urlsplit(url).hostname in {"fixture.invalid", "media.fixture.invalid"}:
-        raise ValueError("outside the single generated acceptance episode")
+        raise ValueError("outside the generated acceptance episodes")
     return real_validate(url, **kwargs)
 
 
-def event(stage: str) -> None:
+def event(stage: str, request_path: str) -> None:
     # Short records, no query, address, token or signed URL logging.
     path = Path("/data/acceptance-http-events.jsonl")
     with path.open("a") as stream:
         stream.write(
             json.dumps(
-                {"pid": os.getpid(), "process": Path(sys.argv[0]).name, "input": stage}
+                {
+                    "pid": os.getpid(),
+                    "process": Path(sys.argv[0]).name,
+                    "input": stage,
+                    "path": request_path,
+                }
             )
             + "\n"
         )
@@ -79,18 +82,18 @@ class Transport(httpx.BaseTransport):
         stage = URLS.get(logical)
         if stage is None or request.method != "GET" or request.url.query:
             raise ValueError("undeclared generated request")
-        event(stage)
+        event(stage, request.url.path)
         if stage == "provider":
             html = (
                 "<html><body>"
                 + "".join(
-                    f'<button data-language-id="{key}" data-play-url="/player" data-provider-name="Vidoza"></button>'
-                    for key in ("1", "2")
+                    f'<button data-language-id="{key}" data-play-url="{player}" data-provider-name="Vidoza"></button>'
+                    for key, player in (("1", "/unexpected-german"), ("2", "/player"))
                 )
                 + "</body></html>"
             )
-            if PROVIDER == "s.to":
-                html = '<html><body><button data-play-url="/player" data-provider-name="Vidoza" data-language-label="Englisch"></button><button data-play-url="/player" data-provider-name="Vidoza" data-language-label="Deutsch"></button></body></html>'
+            if request.url.path.startswith("/serie/"):
+                html = '<html><body><button data-play-url="/player" data-provider-name="Vidoza" data-language-label="Englisch"></button><button data-play-url="/unexpected-german" data-provider-name="Vidoza" data-language-label="Deutsch"></button></body></html>'
             return httpx.Response(200, stream=httpx.ByteStream(html.encode()))
         if stage == "player":
             return httpx.Response(

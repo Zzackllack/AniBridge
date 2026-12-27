@@ -77,7 +77,10 @@ The [generated acceptance runner](../../scripts/catalog/query_pilot/ACCEPTANCE.m
 uses real Sonarr/Prowlarr, generated media and the production job path. The
 separate Filmo scenario uses real Radarr/Prowlarr with authenticated multipart
 grabs, byte progress, embedded tracks, actual output movement and a bounded
-restart window. The base Sonarr scenario retains its source file. These fixtures
+restart window. The base Sonarr scenario retains its source file. The separate
+`acceptance-numbering.yaml` scenario exercises authenticated Sonarr grabs,
+swapped native numbering, explicit Move and duplicate re-add after restart.
+These fixtures
 do not prove real provider extraction/playback or complete E2E coverage.
 Never mix acceptance volumes with developer `data/` or ordinary/VPN dev stacks.
 The optional `acceptance-filmo-hls.yaml` overlay tests separate generated HLS

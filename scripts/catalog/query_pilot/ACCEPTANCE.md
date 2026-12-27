@@ -66,12 +66,40 @@ overlays with `down -v --remove-orphans`. Never remove unrelated retained volume
 The library and downloads are separate volumes; container/client resource limits
 come from the reviewed overlays. Do not point them at a real media library.
 
-The base scenario keeps the source file. Actual Sonarr move/recovery, credentialed
-ingress, differing scene/canonical numbering and longer duplicate-prevention
-checks remain explicit acceptance work in
-[ISSUES.md](../../../internal/specs/020-catalog-query-api-evaluation/ISSUES.md).
-The broader E2E proposal in issue #175 is not an implemented suite. No visible
-browser progress-bar or real-provider-media claim follows from API fixtures.
+## Authenticated Sonarr numbering and Move
+
+Use a fresh AniWorld project. The seed exchanges the first two episode
+assignments. The runner checks both magnets, rejects an unauthenticated queue
+read and verifies that Sonarr's S01E01 grab resolves native episode 2. Only the
+English player leads to the generated media. Automatic completed-download
+handling is off for this scenario. An explicit `DownloadedEpisodesScan` with
+`importMode=Move` must remove the source and preserve the receipt digest.
+
+```sh
+export PILOT_COMMIT=$(git rev-parse HEAD)
+pilot=scripts/catalog/query_pilot
+auth=$(uv run --project apps/api --frozen python "$pilot/acceptance/prepare_filmo_auth.py")
+export TV_ACCEPTANCE_ENV_FILE="$auth/api.env" TV_ACCEPTANCE_AUTH_FILE="$auth/qbit.json"
+export COMPOSE_FILE="$pilot/compose.yaml:$pilot/clients.yaml:$pilot/acceptance.yaml:$pilot/acceptance-numbering.yaml"
+project="anibridge-numbering-$(date +%s)"
+docker compose -p "$project" config --quiet
+docker compose -p "$project" build catalog api
+docker compose -p "$project" up -d catalog api sonarr prowlarr
+timeout 12m docker compose -p "$project" exec -T --user 1000 api python /pilot/acceptance/run.py --numbering-move
+docker compose -p "$project" restart api
+timeout 2m docker compose -p "$project" exec -T --user 1000 api python /pilot/acceptance/run.py --verify-restart
+docker compose -p "$project" exec -T api cat /data/acceptance-result.json
+docker compose -p "$project" down
+rm -- "$TV_ACCEPTANCE_ENV_FILE" "$TV_ACCEPTANCE_AUTH_FILE"
+rmdir "$auth"
+```
+
+On failure, retain private diagnostics and run the same shutdown and credential
+cleanup steps. After restart the runner re-adds the same hash and checks one
+completed attempt, `pausedUP`, an empty file list, and a matching library file
+over six seconds. The base scenario instead exercises automatic import with
+the source retained. Neither run establishes long-term duplicate prevention,
+absolute numbering, real provider playback, or complete coverage of issue #175.
 
 ## Filmo movie acceptance (Radarr)
 

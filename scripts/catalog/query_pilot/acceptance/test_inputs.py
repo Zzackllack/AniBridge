@@ -12,8 +12,9 @@ from app.core.downloader import provider_policy
 
 
 @pytest.mark.parametrize("provider", ["aniworld.to", "s.to"])
+@pytest.mark.parametrize("episode", [1, 2])
 def test_fixture_streams_through_resolver_and_transfer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str, episode: int
 ) -> None:
     original_client = httpx.Client
     original_validate = provider_policy._validate_request_url
@@ -31,7 +32,9 @@ def test_fixture_streams_through_resolver_and_transfer(
         body = b"generated streaming boundary bytes" * 10000
         fixture.MEDIA.write_bytes(body)
         events = []
-        fixture.event = events.append
+        fixture.event = lambda stage, path: events.append((stage, path))
+        prefix = "/serie" if provider == "s.to" else "/anime/stream"
+        suffix = f"/generated-client-fixture/staffel-1/episode-{episode}"
         monkeypatch.setattr(media_transport, "_validate_request_url", fixture.validate)
         from app.catalog.aniworld_resolution import resolve
         from app.catalog.media_download import transfer
@@ -41,7 +44,7 @@ def test_fixture_streams_through_resolver_and_transfer(
             media = resolve(
                 {
                     "provider": provider,
-                    "path": fixture.EPISODE,
+                    "path": prefix + suffix,
                     "language": "en-dub" if provider == "s.to" else "en-sub",
                 },
                 "https://fixture.invalid",
@@ -53,8 +56,9 @@ def test_fixture_streams_through_resolver_and_transfer(
         assert media.host == "Vidoza"
         tracks = transfer(media.url, tmp_path / "tracks", lambda update: None)
         assert len(tracks) == 1 and tracks[0].read_bytes() == body
-        assert set(events) == {"provider", "player", "media"}
-        with pytest.raises(ValueError, match="outside the single"):
+        assert {stage for stage, _ in events} == {"provider", "player", "media"}
+        assert ("provider", prefix.removesuffix("/stream") + suffix) in events
+        with pytest.raises(ValueError, match="outside the generated"):
             fixture.validate("https://fixture.invalid/unlisted")
         assert os.environ.get("HOME") == home
     finally:

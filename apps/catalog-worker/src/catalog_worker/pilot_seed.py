@@ -84,7 +84,7 @@ def prepare(config_root: Path, provider: str = "aniworld.to") -> Path:
     return worker
 
 
-async def seed(config_path: Path) -> dict:
+async def seed(config_path: Path, *, swap_first_two: bool = False) -> dict:
     config = load(config_path)
     provider = next(iter(config.providers))
     title = TITLE if provider == "aniworld.to" else "/serie/generated-client-fixture"
@@ -144,9 +144,18 @@ async def seed(config_path: Path) -> dict:
                 (mid, tid, "tvdb", TVDB, "synthetic-v1", "reviewed", now),
             )
             for n, path in enumerate(episodes, 1):
+                canonical = 3 - n if swap_first_two and n <= 2 else n
                 state.db.execute(
                     "INSERT INTO canonical_episode VALUES(?,?,?,?,?,?,?)",
-                    (mid, entity_id(provider, path), 1, n, None, "reviewed", now),
+                    (
+                        mid,
+                        entity_id(provider, path),
+                        1,
+                        canonical,
+                        None,
+                        "reviewed",
+                        now,
+                    ),
                 )
         metadata = publish(config, state, int(time.time()))
         return {
@@ -167,6 +176,7 @@ def main() -> None:
     parser.add_argument(
         "--provider", choices=("aniworld.to", "s.to"), default="aniworld.to"
     )
+    parser.add_argument("--swap-first-two", action="store_true")
     args = parser.parse_args()
     config_path = prepare(args.config_root, args.provider)
     if os.geteuid() == 0:
@@ -174,7 +184,11 @@ def main() -> None:
         os.setuid(1000)
     lock = ProcessLock(Path("/state") / "worker.lock")
     try:
-        print(json.dumps(asyncio.run(seed(config_path))))
+        print(
+            json.dumps(
+                asyncio.run(seed(config_path, swap_first_two=args.swap_first_two))
+            )
+        )
     finally:
         lock.close()
 
