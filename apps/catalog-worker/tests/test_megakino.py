@@ -4,11 +4,11 @@ import json
 from xml.etree.ElementTree import ParseError
 
 import pytest
-from catalog_core import identity
+from defusedxml.common import DefusedXmlException
+
 from catalog_worker import megakino
 from catalog_worker.listing import Links, Traversal
 from catalog_worker.state import State
-from defusedxml.common import DefusedXmlException
 
 ORIGIN = "https://movies.invalid"
 PATH = "/films/123-example.html"
@@ -88,6 +88,28 @@ def test_sitemap_traversal_restarts_without_publishing_partial_listing(tmp_path)
 def test_bad_sitemap_cannot_admit_external_paths_or_partial_absence(body):
     with pytest.raises((ValueError, ParseError, DefusedXmlException)):
         megakino.parse(body, "listing", origin=ORIGIN)
+
+
+def test_incremental_scheduler_skips_unsupported_series_even_when_idle(tmp_path):
+    state = State(tmp_path / "state.sqlite", "megakino")
+    series = "/serials/124-example-series.html"
+    try:
+        state.listing(
+            megakino.parse(sitemap([PATH, series]), "listing", origin=ORIGIN), NOW
+        )
+        with state.db:
+            state.db.execute("UPDATE work SET due=? WHERE path=?", (NOW + 2, PATH))
+        claimed = state.claim(NOW, incremental=True)
+        assert claimed is not None and claimed["path"] == PATH
+        assert state.claim(NOW, incremental=True) is None
+        assert (
+            state.db.execute(
+                "SELECT media_type FROM title WHERE path=?", (series,)
+            ).fetchone()[0]
+            == "unknown"
+        )
+    finally:
+        state.close()
 
 
 def test_unlabelled_player_and_original_language_never_invent_release(tmp_path):

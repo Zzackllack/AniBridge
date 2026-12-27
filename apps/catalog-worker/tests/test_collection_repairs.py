@@ -5,14 +5,54 @@ import asyncio
 from catalog_core.identity import mapping_id
 from catalog_core.providers.aniworld import EpisodeRow, Link, Page
 from catalog_core.providers.sto import parse
+from catalog_core.providers.transport import Fetch
 from test_pipeline import NOW, collectors
 
 from catalog_worker.canonical_cache import apply, store
-from catalog_worker.collector import Plan
+from catalog_worker.collector import Plan, Ready
 from catalog_worker.mapping import CanonicalEpisode
 from catalog_worker.pipeline import Pipeline
 from catalog_worker.progress import measure
 from catalog_worker.state import State
+
+
+def test_missing_listing_continuation_restarts_from_root_after_backoff(tmp_path):
+    group = collectors(tmp_path)
+    collector = group[1]
+    state = collector.state
+    root = "/serien?by=alpha"
+    continuation = root + "&page=2"
+    links = (Link("/serie/first", "First"), Link("/serie/second", "Second"))
+    now = NOW + 14400
+    collector.clock = lambda: now
+
+    async def gone(origin, path, **options):
+        assert path == "/serien" and options["query"] == {"by": "alpha", "page": "2"}
+        return Fetch("not_found", b"", status=410)
+
+    try:
+        initial = collector.prepare()
+        assert initial.listing and initial.path == root
+        collector.apply(Ready(initial, Page(links, (), 0, None, (continuation,))))
+        next_page = collector.prepare()
+        assert next_page.listing and next_page.path == continuation
+        collector.fetcher = gone
+        collector.apply(asyncio.run(collector.collect(next_page)))
+        assert state.meta()["listing_checked_at"] == NOW
+        assert state.db.execute("SELECT count(*) FROM omissions").fetchone()[0] == 0
+        retry = state.meta()["next_listing"]
+        assert retry > now
+
+        state.close()
+        state = collector.state = State(tmp_path / "s.to.sqlite", "s.to")
+        now = retry
+        restarted = collector.prepare()
+        assert restarted.listing and restarted.path == root
+        collector.apply(Ready(restarted, Page(links, (), 0, None)))
+        assert state.meta()["listing_checked_at"] == now
+    finally:
+        for item in group:
+            item.state.close()
 
 
 def test_exhausted_admission_defers_without_failure_across_restart(tmp_path):

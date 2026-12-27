@@ -6,8 +6,10 @@ import json
 import pytest
 from catalog_core.identity import title_id
 from catalog_core.providers.transport import Fetch
+
 from catalog_worker.canonical import Enricher
 from catalog_worker.config import load
+from catalog_worker.megakino import Link, Page
 from catalog_worker.radarr_movie_canonical import MATCHER, ORIGIN, lookup
 from catalog_worker.state import State
 
@@ -43,6 +45,57 @@ def ready(tmp_path, imdb=IMDB, provider="megakino"):
             (tid, imdb),
         )
     return state, filename
+
+
+@pytest.mark.parametrize("remote_failed", [False, True])
+def test_lookup_does_not_acknowledge_superseded_provider_evidence(
+    tmp_path, remote_failed
+):
+    state = State(tmp_path / "worker.sqlite", "megakino")
+    updated_imdb = "tt7654321"
+    updated = {**MOVIE, "TmdbId": 456, "ImdbId": updated_imdb}
+
+    async def fetch(origin, path, **kwargs):
+        if path == "/v1/movie/123":
+            # The normal collector commits corrected metadata while this
+            # request is in flight.
+            state.detail(
+                work,
+                Page((), (), 0, "Example", year=2020, explicit_imdb=updated_imdb),
+                NOW + 1,
+            )
+            if remote_failed:
+                return Fetch("transport_failure", b"", status=502)
+        movie = updated if path.endswith((updated_imdb, "/456")) else MOVIE
+        return Fetch("ok", json.dumps([movie] if "/imdb/" in path else movie).encode())
+
+    try:
+        state.listing(Page((Link(PATH, "Example"),), (), 0, None), NOW)
+        work = state.claim(NOW)
+        state.detail(
+            work, Page((), (), 0, "Example", year=2020, explicit_imdb=IMDB), NOW
+        )
+        worker = Enricher(
+            {"tv": "off", "movie": "radarr"}, fetcher=fetch, clock=lambda: NOW
+        )
+        asyncio.run(worker.tick(state, NOW))
+        assert (
+            state.db.execute("SELECT count(*) FROM canonical_title").fetchone()[0] == 0
+        )
+        assert tuple(
+            state.db.execute(
+                "SELECT explicit_imdb,checked_at,next_due,outcome,failures FROM mapping_input"
+            ).fetchone()
+        ) == (updated_imdb, None, 0, "pending", 0)
+        assert asyncio.run(worker.tick(state, NOW + 1))
+        assert {
+            tuple(row)
+            for row in state.db.execute(
+                "SELECT namespace,external_id FROM canonical_title"
+            )
+        } == {("tmdb-movie", "456"), ("imdb", updated_imdb)}
+    finally:
+        state.close()
 
 
 def test_radarr_lookup_uses_explicit_imdb_then_exact_detail():

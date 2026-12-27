@@ -224,10 +224,15 @@ class Signals:
         hourly: int,
         active_s: int = 14400,
     ) -> dict | None:
+        # Megakino's sitemap includes series without a supported detail route.
+        supported = (
+            " AND w.path LIKE '/films/%'" if self.state.provider == "megakino" else ""
+        )
+
         def targeted():
             return self.db.execute(
                 "SELECT w.*,p.generation AS signal_generation FROM signal_pending p JOIN work w USING(path) "
-                "WHERE p.due<=? AND p.failures<? AND w.due<=? AND w.lease_until<=? "
+                f"WHERE p.due<=? AND p.failures<? AND w.due<=? AND w.lease_until<=?{supported} "
                 "ORDER BY CASE w.kind WHEN 'title' THEN 0 WHEN 'season' THEN 1 ELSE 2 END,p.first_observed,w.path LIMIT 1",
                 (now, MAX_EXPECTED_MISSES, now, now),
             ).fetchone()
@@ -240,7 +245,10 @@ class Signals:
             # A completed migration backlog otherwise scans the whole ledger
             # before every episode claim (1.71s across 16 pilot-size probes).
             # Cache only the empty local probe for a minute, not provider data.
-            if now >= self.state.batch_probe_after:
+            if (
+                self.state.provider != "megakino"
+                and now >= self.state.batch_probe_after
+            ):
                 batch = self.db.execute(
                     "SELECT w.* FROM work w WHERE kind='season' AND checked_at IS NOT NULL AND failures=0 AND lease_until<=? "
                     "AND NOT EXISTS(SELECT 1 FROM season_batch_checkpoint b WHERE b.path=w.path) "
@@ -253,7 +261,7 @@ class Signals:
             if batch is not None:
                 return batch
             return self.db.execute(
-                "SELECT * FROM work w WHERE checked_at IS NULL AND due<=? AND lease_until<=? "
+                f"SELECT * FROM work w WHERE checked_at IS NULL AND due<=? AND lease_until<=?{supported} "
                 "AND NOT EXISTS(SELECT 1 FROM omissions o WHERE o.kind='title' AND o.id=w.title_id AND o.tombstoned=1) "
                 "AND NOT EXISTS(SELECT 1 FROM signal_pending p WHERE p.path=w.path AND p.failures<?) ORDER BY due,path LIMIT 1",
                 (now, now, MAX_EXPECTED_MISSES),
@@ -265,7 +273,7 @@ class Signals:
             # fill that retained backlog instead of idling for a week. Failures
             # and targeted hints keep their explicit retry/cooldown deadlines.
             return self.db.execute(
-                "SELECT * FROM work w WHERE checked_at IS NULL AND failures=0 AND due>? AND lease_until<=? "
+                f"SELECT * FROM work w WHERE checked_at IS NULL AND failures=0 AND due>? AND lease_until<=?{supported} "
                 "AND NOT EXISTS(SELECT 1 FROM omissions o WHERE o.kind='title' AND o.id=w.title_id AND o.tombstoned=1) "
                 "AND NOT EXISTS(SELECT 1 FROM signal_pending p WHERE p.path=w.path AND p.failures<?) ORDER BY due,path LIMIT 1",
                 (now, now, MAX_EXPECTED_MISSES),
@@ -281,7 +289,7 @@ class Signals:
                 return None
             return self.db.execute(
                 "SELECT w.* FROM work w JOIN title_schedule s USING(title_id) "
-                "WHERE w.checked_at IS NOT NULL AND w.lease_until<=? AND ("
+                f"WHERE w.checked_at IS NOT NULL AND w.lease_until<=?{supported} AND ("
                 "(w.due<=? AND (w.checked_at<=? OR w.failures>0)) OR "
                 "(w.failures=0 AND w.kind IN ('title','season') AND "
                 "((s.changed_at>? AND w.checked_at<=?) OR w.checked_at<=(SELECT gap_since FROM signal_meta)))) "
@@ -334,25 +342,19 @@ class Signals:
                 "SELECT * FROM signal_pending WHERE path=?", (work["path"],)
             ).fetchone()
             if row is None:
-                if generation is not None:
-                    # A concurrent newly observed variant must survive this old checkpoint.
-                    self.db.execute(
-                        "UPDATE work SET due=min(due,(SELECT due FROM signal_pending WHERE path=?)) WHERE path=? AND EXISTS(SELECT 1 FROM signal_pending WHERE path=?)",
-                        (work["path"], work["path"], work["path"]),
-                    )
                 return
-            if generation is None:
-                # A normal historical detail recheck may resolve a terminal
-                # obligation, but it must never consume an active hint it did
-                # not claim.
-                if row["failures"] < MAX_EXPECTED_MISSES:
-                    return
-            elif row["generation"] != generation:
-                # A concurrent newly observed variant must survive this old checkpoint.
-                self.db.execute(
-                    "UPDATE work SET due=min(due,(SELECT due FROM signal_pending WHERE path=?)) WHERE path=? AND EXISTS(SELECT 1 FROM signal_pending WHERE path=?)",
-                    (work["path"], work["path"], work["path"]),
-                )
+            if generation != row["generation"] and (
+                generation is not None or row["failures"] < MAX_EXPECTED_MISSES
+            ):
+                # This page cannot settle an active hint it didn't claim.
+                # Keep the hint due if a positive detail checkpoint advanced
+                # work to its ordinary cadence, or if a newer hint superseded
+                # the targeted attempt.
+                if success or generation is not None:
+                    self.db.execute(
+                        "UPDATE work SET due=min(due,?) WHERE path=?",
+                        (row["due"], work["path"]),
+                    )
                 return
             eid = identity.entity_id(self.state.provider, work["path"])
             expected = json.loads(row["expected"])

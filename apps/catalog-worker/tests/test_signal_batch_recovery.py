@@ -11,6 +11,32 @@ from catalog_worker.signals import Signals
 from catalog_worker.state import State
 
 
+def test_normal_detail_completion_keeps_a_concurrent_recent_hint_due(tmp_path):
+    state = prepared(tmp_path)
+    try:
+        now = NOW + 604800
+        with state.db:
+            state.db.execute(
+                "UPDATE work SET checked_at=?,due=? WHERE kind<>'episode'",
+                (now, now + 604800),
+            )
+        work = state.claim(now, incremental=True)
+        assert work["path"] == EP and not work["targeted"]
+        accept(state, [(EP, "Example", "en-sub")], now + 1)
+
+        # The response was planned before the hint and does not contain its language.
+        with state.db:
+            state.detail(work, Page((), ("de-dub",), 0, None, episode_title="One"), now)
+            Signals(state).settle(work, now, success=True)
+
+        hint = state.db.execute("SELECT * FROM signal_pending").fetchone()
+        assert (hint["due"], hint["failures"]) == (now + 1, 0)
+        targeted = state.claim(now + 1, incremental=True)
+        assert targeted is not None and targeted["path"] == EP and targeted["targeted"]
+    finally:
+        state.close()
+
+
 @pytest.mark.parametrize("supplied", [True, False])
 def test_season_refresh_settles_or_preserves_pending_hint(tmp_path, supplied):
     state = prepared(tmp_path)

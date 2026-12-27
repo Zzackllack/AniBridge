@@ -175,19 +175,6 @@ class Collector:
                 ],
             )
         )
-        if (
-            work is not None
-            and state.provider == "megakino"
-            and not work["path"].startswith("/films/")
-        ):
-            # Retain explicit unknown-series inventory without repeatedly parsing
-            # it as a movie and poisoning the provider circuit.
-            with atomic(state.db):
-                state.db.execute(
-                    "UPDATE work SET due=?,lease_until=0 WHERE path=?",
-                    (now + config.limits["historical_interval_s"], work["path"]),
-                )
-            return None
         if not listing and not recent and work is None:
             return None
         traversal = (
@@ -460,6 +447,14 @@ class Collector:
             with atomic(self.state.db):
                 # Parsing/network/queue waits must not consume Retry-After.
                 failed_at = math.ceil(self.clock())
+                if (
+                    ready.plan.listing
+                    and ready.outcome == "not_found"
+                    and ready.plan.path != listing_path(self.state.provider)
+                ):
+                    # The root can advertise a different set of continuations.
+                    # A vanished leaf cannot complete the old traversal.
+                    Traversal(self.state.db).clear()
                 self.state.failure(
                     ready.plan.work,
                     ready.outcome,

@@ -37,6 +37,19 @@ ORIGIN = "https://skyhook.sonarr.tv"
 CANONICAL_BODY_BYTES = 8 * 1024**2
 
 
+def _lookup_names(state: State, tid: str, display_title: str) -> tuple[str, ...]:
+    return (
+        display_title,
+        *(
+            row[0]
+            for row in state.db.execute(
+                "SELECT display_alias FROM alias WHERE title_id=? ORDER BY search_key LIMIT 100",
+                (tid,),
+            )
+        ),
+    )
+
+
 class _CacheWriteFailure(Exception):
     """A local descriptor/cache write failed after a verified remote match."""
 
@@ -420,16 +433,28 @@ class Enricher:
             ).fetchone()
             if row is None:
                 return False
-            names = (
-                row["display_title"],
-                *(
-                    r[0]
-                    for r in state.db.execute(
-                        "SELECT display_alias FROM alias WHERE title_id=? ORDER BY search_key LIMIT 100",
-                        (row["title_id"],),
-                    )
-                ),
-            )
+            tid = row["title_id"]
+            names = _lookup_names(state, tid, row["display_title"])
+
+            def inputs_current() -> bool:
+                # Collection can correct identity evidence during an HTTP
+                # await. Leave that title eligible for a lookup of the new inputs.
+                current = state.db.execute(
+                    "SELECT display_title,year,media_type,explicit_imdb FROM title JOIN mapping_input USING(title_id) WHERE title_id=?",
+                    (tid,),
+                ).fetchone()
+                if (
+                    current
+                    and current["year"] == row["year"]
+                    and current["media_type"] == row["media_type"]
+                    and current["explicit_imdb"] == row["explicit_imdb"]
+                    and _lookup_names(state, tid, current["display_title"]) == names
+                ):
+                    return True
+                self.last_failure = None
+                self.last_work = "inputs_changed"
+                return False
+
             digest = hashlib.sha256(
                 dumps(
                     [
@@ -609,6 +634,8 @@ class Enricher:
                             )
                             != "verified"
                         ):
+                            if not inputs_current():
+                                return False
                             with state.db:
                                 descriptors.save(
                                     state,
@@ -622,6 +649,8 @@ class Enricher:
                                 )
                             mapped, outcome = None, "conflict"
                 if mapped:
+                    if not inputs_current():
+                        return False
                     self.failure_phase = "identifiers"
                     compact_ids = identifiers(
                         mapped[0], details, row["media_type"] == "movie"
@@ -688,6 +717,8 @@ class Enricher:
                 retry_after = getattr(exc, "retry_after", None)
                 self.last_failure = Failure.from_error(self.failure_phase, exc)
             if not recorded:
+                if not inputs_current():
+                    return False
                 # A local match failure rolled back the verified transaction, so
                 # its retryable per-title failure gets a fresh transaction.
                 with state.db:
