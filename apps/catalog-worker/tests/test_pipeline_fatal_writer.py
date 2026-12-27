@@ -6,8 +6,8 @@ import gc
 import pytest
 from test_pipeline import collectors
 
-from catalog_worker.collector import Ready
 from catalog_worker.cli import _cancel_and_wait
+from catalog_worker.collector import Ready
 from catalog_worker.pipeline import Pipeline
 
 

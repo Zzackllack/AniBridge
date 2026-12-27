@@ -9,9 +9,9 @@ import pytest
 from catalog_core.protocol import Request
 from catalog_core.providers.transport import Fetch
 
+from catalog_worker.aniworld import Link
 from catalog_worker.collector import Collector
 from catalog_worker.config import LIMITS, Config
-from catalog_worker.aniworld import Link
 from catalog_worker.query_reader import execute
 from catalog_worker.read_catalog import publish
 from catalog_worker.state import State

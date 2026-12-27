@@ -1,9 +1,10 @@
 """Canonical retry age stays distinct from provider page failures."""
 
-from catalog_worker import canonical_cache
-from catalog_worker.progress import measure
 from test_canonical import NOW
 from test_matching_followup import seed
+
+from catalog_worker import canonical_cache
+from catalog_worker.progress import measure
 
 
 def test_status_separates_canonical_deadlines_from_page_failures(tmp_path):

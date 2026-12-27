@@ -3,9 +3,10 @@
 import json
 from pathlib import Path
 
+from test_query import NOW
+
 from catalog_worker.state import State
 from catalog_worker.state_migrations import rollback_publication
-from test_query import NOW
 
 
 def test_benchmark_harness_runs_its_bounded_query_and_comparison_checks(tmp_path):

@@ -5,6 +5,7 @@ import json
 import pytest
 from catalog_core import identity
 from catalog_core.providers.recent import Change, Window
+
 from catalog_worker.aniworld import Link, Page
 from catalog_worker.signals import Signals
 from catalog_worker.state import State

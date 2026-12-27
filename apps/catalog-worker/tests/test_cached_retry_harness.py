@@ -6,10 +6,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from catalog_worker.canonical import Enricher
-from catalog_worker.transport import Fetch
 from test_canonical import NOW, ready
 from test_matching_followup import seed
+
+from catalog_worker.canonical import Enricher
+from catalog_worker.transport import Fetch
 
 
 def test_retry_replay_advances_without_clearing_failures_or_touching_baseline(tmp_path):

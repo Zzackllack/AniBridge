@@ -2,6 +2,7 @@
 
 import pytest
 from catalog_core import identity
+
 from catalog_worker import sto
 from catalog_worker.state import State
 

@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-
 SCRIPT = (
     Path(__file__).resolve().parents[3]
     / "scripts/catalog/query_pilot/install_reviewed_worker_config.py"

@@ -5,11 +5,12 @@ import json
 
 import pytest
 from catalog_core.identity import mapping_id, title_id
+from test_canonical import NOW, TITLE, ready
+
 from catalog_worker.canonical import Enricher
 from catalog_worker.canonical_ids import identifiers
 from catalog_worker.mapping import CanonicalTitle
 from catalog_worker.transport import Fetch
-from test_canonical import NOW, TITLE, ready
 
 
 def test_secondary_ids_preserve_namespaces_and_reject_malformed_values():

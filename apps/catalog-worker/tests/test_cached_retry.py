@@ -4,11 +4,12 @@ import asyncio
 import json
 
 import pytest
+from test_canonical import NOW, ready
+from test_matching_followup import seed
+
 from catalog_worker import canonical_cache, descriptors
 from catalog_worker.canonical import Enricher
 from catalog_worker.transport import Fetch
-from test_canonical import NOW, ready
-from test_matching_followup import seed
 
 
 @pytest.mark.parametrize("recovered", [False, True])
