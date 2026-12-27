@@ -178,8 +178,8 @@ a correction targets a published series mapping, AniBridge checks the
 series' other episode assignments, including episodes outside the current
 feed. A conflicting correction is suspended. An older worker cannot answer
 this request. The affected provider is also unavailable for that search if
-the check would exceed 2,000 published episode assignments. Other providers
-can still return results.
+the check needs more than eight extra ID lookups or 2,000 published episode
+assignments. Other providers can still return results.
 
 The worker sees ordinary ID lookups and the stable title IDs needed for the
 check. Correction reasons, fingerprints and corrected episode coordinates

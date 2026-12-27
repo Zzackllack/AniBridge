@@ -243,7 +243,8 @@ def overrides(database: Path, provider: str = "aniworld.to") -> list[dict]:
                 (provider,),
             )
         ]
-        require(len(rows) <= 1000, "query_too_broad")
+        if len(rows) > 1000:
+            raise Unavailable("correction_limit")
         return rows
 
 
@@ -331,14 +332,14 @@ class Search:
             (body["target"]["namespace"], body["target"]["external_id"])
             for body in corrections
         }
-        require(len(targets) <= _MAX_ASSIGNMENT_LOOKUPS, "query_too_broad")
+        # Initial discovery already covers the requested external IDs.
+        targets.difference_update(parsed.ids.items())
+        if len(targets) > _MAX_ASSIGNMENT_LOOKUPS:
+            raise Unavailable("assignment_limit")
         # Look up target IDs normally to detect published assignment conflicts.
         # No reason, fingerprint, corrected coordinates or override body is sent.
         assignments = []
         for namespace, value in sorted(targets):
-            if parsed.ids.get(namespace) == value:
-                # The initial discovery already includes every match for this ID.
-                continue
             key = {
                 "tvdb": "tvdbid",
                 "tmdb-tv": "tmdbid",
@@ -347,7 +348,7 @@ class Search:
             }[namespace]
             mode = "movie" if namespace == "tmdb-movie" else "search"
             assignments.append(
-                await self.fetch(
+                await self.fetch_assignment(
                     Request(operation="titles", params={"t": mode, key: value}),
                     results,
                 )
@@ -361,6 +362,16 @@ class Search:
             result = await self.client.fetch(request)
         results.append(result)
         return result.response
+
+    async def fetch_assignment(
+        self, request: Request, results: list[Result]
+    ) -> Response:
+        try:
+            return await self.fetch(request, results)
+        except QueryTooBroad as exc:
+            # Even one RSS item can require a large assignment history. A
+            # smaller page cannot make that internal lookup more selective.
+            raise Unavailable("assignment_limit") from exc
 
     async def conflicting_episodes(
         self, batches: list[Response], local: list[dict], results: list[Result]
@@ -396,12 +407,7 @@ class Search:
             params={"t": "search"},
             title_ids=sorted({body["title_id"] for body in corrections.values()}),
         )
-        try:
-            witness = await self.fetch(request, results)
-        except QueryTooBroad as exc:
-            # Even a single RSS item can require a large series history. The
-            # caller cannot narrow that internal check by shrinking the page.
-            raise Unavailable("assignment_limit") from exc
+        witness = await self.fetch_assignment(request, results)
         return episode_conflicts(witness, corrections)
 
     async def batches(

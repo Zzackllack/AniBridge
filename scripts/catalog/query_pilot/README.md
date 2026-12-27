@@ -210,8 +210,10 @@ stopped. Restore loses post-backup changes; forward restoration is preferable.
 Pilot cleanup deletes only disposable volumes, never a production backup.
 
 Query mode supports the configured provider set. Broad searches (>200 candidate
-titles, >2,000 native observed releases per provider, >8 correction targets) fail
-explicitly. Episode/season requests retrieve canonical coordinate supersets plus
+titles or >2,000 native observed releases per provider) fail explicitly.
+If a correction check needs more than eight additional ID lookups or 2,000
+episode assignments, the affected provider is unavailable for that search.
+Usable sibling rows remain marked partial. An empty partial page returns 503. Episode/season requests retrieve canonical coordinate supersets plus
 locally corrected entities, so a long show's history does not consume that bound.
 Recent offset pages can straddle updates: overlap polls and deduplicate GUIDs.
 The cache covers prior queries/pages only, not complete offline search. Old

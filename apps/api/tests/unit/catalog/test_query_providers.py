@@ -324,3 +324,77 @@ def test_assignment_limit_only_withholds_the_affected_provider(tmp_path, monkeyp
             await client.close()
 
     asyncio.run(run())
+
+
+def test_only_additional_correction_lookups_count_towards_the_limit(tmp_path):
+    from catalog_core import query
+
+    client, search, _, _ = setup(tmp_path)
+    corrections = [
+        {"target": {"namespace": "tvdb", "external_id": str(value)}}
+        for value in range(123, 132)
+    ]
+
+    async def run():
+        try:
+            recent = query.parse({"t": "tvsearch"})
+            with pytest.raises(Unavailable, match="assignment_limit"):
+                await search.assignment_titles(recent, corrections, [])
+            assert client.requests == 0
+            targeted = query.parse({"t": "tvsearch", "tvdbid": "123"})
+            assert len(await search.assignment_titles(targeted, corrections, [])) == 8
+            assert client.requests == 8
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("overflow", ["target_count", "title_response"])
+def test_rss_correction_limits_preserve_sibling_items(tmp_path, monkeypatch, overflow):
+    from types import SimpleNamespace
+
+    import httpx
+    from fastapi import FastAPI
+    from catalog_core.query_client import QueryTooBroad
+    from app.catalog import query_local
+    from app.catalog.http import router
+
+    client, _, database, root = setup(tmp_path)
+    insert_override(database, root, "title", ("999", None, None))
+    _, metadata, _, _ = fixtures.build(root / "s.to", provider="s.to", now=NOW)
+    publish_fixture(root / "s.to", metadata)
+    if overflow == "target_count":
+        monkeypatch.setattr(query_local, "_MAX_ASSIGNMENT_LOOKUPS", 0)
+    else:
+        fetch = client.fetch
+
+        async def limited(request):
+            if request.operation == "titles":
+                raise QueryTooBroad("query_too_broad")
+            return await fetch(request)
+
+        monkeypatch.setattr(client, "fetch", limited)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.catalog = SimpleNamespace(
+        search=ProviderSearch(client, database, tmp_path, ("aniworld.to", "s.to"))
+    )
+
+    async def run():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://local"
+        ) as http:
+            path = "/torznab/api?t=tvsearch"
+            result = await http.get(path)
+            assert result.status_code == 200 and b"<item>" in result.content
+            assert result.headers["X-AniBridge-Catalog-Partial"] == "true"
+            assert result.headers["X-AniBridge-Catalog-Unavailable"] == "aniworld.to"
+            assert (await http.get(path + "&offset=99")).status_code == 503
+            assert (await http.get(path + "&cat=5070")).status_code == 503
+            # A broad search from the user remains a caller error.
+            if overflow == "title_response":
+                assert (await http.get(path + "&q=Example")).status_code == 400
+        await client.close()
+
+    asyncio.run(run())
