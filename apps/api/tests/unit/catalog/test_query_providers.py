@@ -298,3 +298,29 @@ def test_single_relevant_provider_keeps_the_requested_offset():
     assert asyncio.run(
         search.search({"t": "tvsearch", "offset": "10000"}, now=NOW)
     ) == ([], 0, {})
+
+
+def test_assignment_limit_only_withholds_the_affected_provider(tmp_path, monkeypatch):
+    from catalog_worker import query_reader
+
+    client, single, database, root = setup(tmp_path)
+    insert_override(database, root, "episode", ("123", 0, 2))
+    _, metadata, _, _ = fixtures.build(root / "s.to", provider="s.to", now=NOW)
+    publish_fixture(root / "s.to", metadata)
+    # Force the worker's real overflow response with a small publication.
+    monkeypatch.setattr(query_reader, "EPISODE_ASSIGNMENT_LIMIT", 0)
+    search = ProviderSearch(client, database, tmp_path, ("aniworld.to", "s.to"))
+
+    async def run():
+        try:
+            rows, total, headers = await search.search({"t": "tvsearch"}, now=NOW)
+            assert total == len(rows) == 4
+            assert {row["provider"] for row in rows} == {"s.to"}
+            assert headers["X-AniBridge-Catalog-Partial"] == "true"
+            assert headers["X-AniBridge-Catalog-Unavailable"] == "aniworld.to"
+            with pytest.raises(Unavailable, match="assignment_limit"):
+                await single.search({"t": "tvsearch"}, now=NOW)
+        finally:
+            await client.close()
+
+    asyncio.run(run())

@@ -120,8 +120,7 @@ response then carries:
 
 A partial response counts only successful providers in its total. Treat that
 number as a lower bound. If no provider succeeds, or any provider fails and
-the remaining results are
-empty, AniBridge returns HTTP 503 with Torznab error code 900 and `Retry-After`
+the remaining results are empty, AniBridge returns HTTP 503 with Torznab error code 900 and `Retry-After`
 instead of an empty success. A busy search uses a shorter retry delay. `t=caps`
 still works during a metadata outage.
 
@@ -178,7 +177,9 @@ Upgrade the metadata worker first if you use local episode corrections. When
 a correction targets a published series mapping, AniBridge checks the
 series' other episode assignments, including episodes outside the current
 feed. A conflicting correction is suspended. An older worker cannot answer
-this request, so the affected provider can become unavailable for that search.
+this request. The affected provider is also unavailable for that search if
+the check would exceed 2,000 published episode assignments. Other providers
+can still return results.
 
 The worker sees ordinary ID lookups and the stable title IDs needed for the
 check. Correction reasons, fingerprints and corrected episode coordinates

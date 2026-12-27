@@ -11,7 +11,7 @@ from pathlib import Path
 from catalog_core import identity, query, schema
 from catalog_core.json_codec import dumps, require
 from catalog_core.protocol import Request, Response
-from catalog_core.query_client import Client, Result, Unavailable
+from catalog_core.query_client import Client, QueryTooBroad, Result, Unavailable
 from catalog_core.providers import filmo as filmo_parser
 
 from .async_database import call
@@ -390,15 +390,18 @@ class Search:
             return set()
         # A published assignment can point to an older or unreleased episode.
         # Ask only for affected title IDs and compare the coordinates locally.
-        witness = await self.fetch(
-            Request(
-                operation="assignments",
-                provider=self.provider,
-                params={"t": "search"},
-                title_ids=sorted({body["title_id"] for body in corrections.values()}),
-            ),
-            results,
+        request = Request(
+            operation="assignments",
+            provider=self.provider,
+            params={"t": "search"},
+            title_ids=sorted({body["title_id"] for body in corrections.values()}),
         )
+        try:
+            witness = await self.fetch(request, results)
+        except QueryTooBroad as exc:
+            # Even a single RSS item can require a large series history. The
+            # caller cannot narrow that internal check by shrinking the page.
+            raise Unavailable("assignment_limit") from exc
         return episode_conflicts(witness, corrections)
 
     async def batches(
