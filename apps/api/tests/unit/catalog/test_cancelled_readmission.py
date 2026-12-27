@@ -187,6 +187,63 @@ def test_cancelled_job_with_pending_intent_and_no_alias_is_not_reactivated(
         ).fetchone() == ("queued",)
 
 
+def test_repeated_shared_alias_delete_cannot_consume_a_new_add(tmp_path, monkeypatch):
+    from app.catalog import client as client_module
+
+    jobs = setup_jobs(tmp_path)
+    value = grab(tmp_path)
+    job = jobs.admit(value, NOW)[0]
+    original_hash, payload, label, identity_key = decode(value)
+    alternate_hash = "b" * 40
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "app.catalog.jobs.decode",
+            lambda _: (alternate_hash, payload, label, identity_key),
+        )
+        assert jobs.admit("equivalent-magnet", NOW + 1) == [job]
+    client = ClientJobs(jobs)
+    client.remove(original_hash, False, NOW + 2)
+    client.remove(original_hash, False, NOW + 3)
+    with pytest.raises(JobError, match="removal_pending"):
+        jobs.admit(value, NOW + 3)
+    monkeypatch.setattr(client_module, "TASK_BATCH_SIZE", 1)
+    client.settle_removals(set(), NOW + 4)
+    assert jobs.get(job)["hashes"] == [alternate_hash]
+    with pytest.raises(JobError, match="removal_pending"):
+        jobs.admit(value, NOW + 5)
+    client.settle_removals(set(), NOW + 6)
+    assert jobs.admit(value, NOW + 7) == [job]
+    assert jobs.get(job)["status"] == "queued"
+    assert jobs.get(job)["hashes"] == sorted((original_hash, alternate_hash))
+
+
+def test_stale_removal_snapshot_cannot_cancel_readmitted_job(tmp_path, monkeypatch):
+    jobs = setup_jobs(tmp_path)
+    value = grab(tmp_path)
+    job = jobs.admit(value, NOW)[0]
+    client = ClientJobs(jobs)
+    digest = client.aliases()[0]["hash"]
+    client.remove(digest, False, NOW + 1)
+
+    connect = jobs.db
+    opened = 0
+
+    def connect_after_readmission():
+        nonlocal opened
+        opened += 1
+        if opened == 2:
+            # The first settler already selected the task but has not entered
+            # its write transaction. Another settler can finish it first.
+            ClientJobs(jobs).settle_removals(set(), NOW + 2)
+            assert jobs.admit(value, NOW + 3) == [job]
+        return connect()
+
+    monkeypatch.setattr(jobs, "db", connect_after_readmission)
+    client.settle_removals(set(), NOW + 4)
+    assert jobs.get(job)["hashes"] == [digest]
+    assert jobs.get(job)["status"] == "queued"
+
+
 def test_published_then_removed_job_is_not_readmitted(tmp_path):
     jobs = setup_jobs(tmp_path)
     value = grab(tmp_path)

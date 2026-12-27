@@ -55,7 +55,12 @@ provider into an outage of every provider.
 
 ## Legacy Downloader (`/downloader/download`)
 
-- Backward-compatible endpoint that triggers downloads via scheduler.
+- Legacy mode mounts direct download and `/jobs/*` endpoints for the thread-pool scheduler.
+- Query mode uses durable job routes through qBittorrent and optional authenticated management.
+- Query-mode alias deletion is durable. Last-alias removal waits for the executor,
+  and admission returns HTTP 409 while a removal for that hash remains pending.
+- Importing via Move preserves completion and clears the content path when the
+  source file disappears.
 
 ## Response Models
 

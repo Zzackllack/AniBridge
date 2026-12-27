@@ -1,6 +1,7 @@
 """Durable admission and CAS lifecycle; HTTP handlers never resolve sources."""
 
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -58,6 +59,21 @@ class JobError(ValueError):
 
 def timestamp(now: int) -> str:
     return datetime.fromtimestamp(now, timezone.utc).replace(tzinfo=None).isoformat(" ")
+
+
+def pending_removal(
+    db: sqlite3.Connection, job_id: str, digest: str | None = None
+) -> bool:
+    return (
+        db.execute(
+            "SELECT 1 FROM catalog_task t WHERE t.type='remove_aliases' "
+            "AND t.state='queued' AND json_extract(t.body,'$.job_id')=? "
+            "AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(t.body,'$.hashes') h "
+            "WHERE h.value=?)) LIMIT 1",
+            (job_id, digest, digest),
+        ).fetchone()
+        is not None
+    )
 
 
 def decode(value: str) -> tuple[str, dict, str, str | None]:
@@ -266,20 +282,15 @@ class Jobs:
                     )
                     if any(old.get(key) != payload.get(key) for key in keys):
                         raise JobError("identity_conflict", 409)
-                    if existing["status"] == "cancelling":
+                    status = existing["status"]
+                    if status == "cancelled":
+                        if pending_removal(db, existing["job_id"]):
+                            raise JobError("removal_pending", 409)
+                        raise JobError("cancelled_request", 409)
+                    if status == "cancelling" or pending_removal(
+                        db, existing["job_id"], digest
+                    ):
                         raise JobError("removal_pending", 409)
-                    if existing["status"] == "cancelled":
-                        pending_removal = db.execute(
-                            "SELECT 1 FROM catalog_task WHERE type='remove_aliases' "
-                            "AND state='queued' AND json_extract(body,'$.job_id')=? LIMIT 1",
-                            (existing["job_id"],),
-                        ).fetchone()
-                        raise JobError(
-                            "removal_pending"
-                            if pending_removal
-                            else "cancelled_request",
-                            409,
-                        )
                     admitted.append(existing["job_id"])
                     continue
                 # A duplicate needs no new durable state, so disk pressure must
@@ -306,14 +317,15 @@ class Jobs:
                     else None
                 )
                 job_id = shared["job_id"] if shared else uuid4().hex
-                if shared and shared["status"] == "cancelling":
-                    raise JobError("removal_pending", 409)
+                if shared:
+                    # A queued repeat delete can outlive the first removal.
+                    # Block re-adding that hash until every intent has settled.
+                    status = shared["status"]
+                    if status == "cancelling" or pending_removal(
+                        db, job_id, None if status == "cancelled" else digest
+                    ):
+                        raise JobError("removal_pending", 409)
                 if shared and shared["status"] == "cancelled":
-                    pending_removal = db.execute(
-                        "SELECT 1 FROM catalog_task WHERE type='remove_aliases' "
-                        "AND state='queued' AND json_extract(body,'$.job_id')=? LIMIT 1",
-                        (job_id,),
-                    ).fetchone()
                     has_alias = (
                         db.execute(
                             "SELECT 1 FROM clienttask WHERE job_id=? LIMIT 1", (job_id,)
@@ -325,8 +337,6 @@ class Jobs:
                     # A cancelled job may represent an item already published to
                     # Sonarr/Radarr. Only an unpublished, alias-free request can
                     # safely start a new generation while retaining its partials.
-                    if pending_removal:
-                        raise JobError("removal_pending", 409)
                     if (
                         has_alias
                         or shared["progress"] is None
@@ -435,11 +445,7 @@ class Jobs:
             target = state
             prior = row["prior_state"]
             if action == "cancel":
-                target = (
-                    "cancelled"
-                    if state not in ("resolving", "downloading", "cancelling")
-                    else "cancelling"
-                )
+                target = self.cancellation_status(state)
             elif action == "pause" and state not in (
                 "completed",
                 "cancelled",
@@ -471,16 +477,28 @@ class Jobs:
             elif action not in ("pause", "resume"):
                 raise JobError("invalid_request", 400)
             if target != state:
-                db.execute(
-                    "UPDATE job SET status=?,speed=0,updated_at=? WHERE id=?",
-                    (target, timestamp(now), job_id),
-                )
-                # Generation invalidates callbacks already in flight before desired state changed.
-                db.execute(
-                    "UPDATE durable_request SET version=version+1,generation=generation+1,prior_state=?,lease_until=0 WHERE job_id=?",
-                    (prior, job_id),
-                )
+                self.change_state(db, job_id, target, prior, now)
         return self.get(job_id, include_hashes=include_hashes)
+
+    @staticmethod
+    def cancellation_status(state: str) -> str:
+        if state in ("resolving", "downloading", "cancelling"):
+            return "cancelling"
+        return "cancelled"
+
+    @staticmethod
+    def change_state(
+        db: sqlite3.Connection, job_id: str, target: str, prior: str | None, now: int
+    ) -> None:
+        db.execute(
+            "UPDATE job SET status=?,speed=0,updated_at=? WHERE id=?",
+            (target, timestamp(now), job_id),
+        )
+        # Invalidate callbacks already in flight before desired state changed.
+        db.execute(
+            "UPDATE durable_request SET version=version+1,generation=generation+1,prior_state=?,lease_until=0 WHERE job_id=?",
+            (prior, job_id),
+        )
 
     def claim(self, now: int, exclude: tuple[str, ...] = ()) -> dict | None:
         with closing(self.db()) as db, db:
@@ -549,9 +567,8 @@ class Jobs:
                     "invalid completed output",
                 )
                 with output.open("rb") as stream:
-                    import os
-
                     os.fsync(stream.fileno())
+                    size = os.fstat(stream.fileno()).st_size
                 fsync_directory(output.parent)
                 state, code = "completed", None
             elif outcome == "challenge":
@@ -579,7 +596,6 @@ class Jobs:
             )
             if state == "completed":
                 # Final container bytes can differ from network track bytes.
-                size = output.stat().st_size
                 db.execute(
                     "UPDATE job SET total_bytes=?,downloaded_bytes=?,eta=0 WHERE id=?",
                     (size, size, job_id),
@@ -669,15 +685,21 @@ class Jobs:
 
     def settle_cancel(self, job_id: str, now: int) -> None:
         with closing(self.db()) as db, db:
-            changed = db.execute(
-                "UPDATE job SET status='cancelled',speed=0,updated_at=? WHERE id=? AND status='cancelling'",
-                (timestamp(now), job_id),
-            ).rowcount
-            if changed:
-                db.execute(
-                    "UPDATE durable_request SET version=version+1,lease_until=0 WHERE job_id=?",
-                    (job_id,),
-                )
+            self.settle_cancel_in_transaction(db, job_id, now)
+
+    @staticmethod
+    def settle_cancel_in_transaction(
+        db: sqlite3.Connection, job_id: str, now: int
+    ) -> None:
+        changed = db.execute(
+            "UPDATE job SET status='cancelled',speed=0,updated_at=? WHERE id=? AND status='cancelling'",
+            (timestamp(now), job_id),
+        ).rowcount
+        if changed:
+            db.execute(
+                "UPDATE durable_request SET version=version+1,lease_until=0 WHERE job_id=?",
+                (job_id,),
+            )
 
     def recover(self, now: int, startup: bool = False) -> None:
         """Return interrupted attempts to the retry path without deleting rows.
@@ -705,11 +727,17 @@ class Jobs:
             after = rows[-1]["id"]
             for row in rows:
                 self.finish(row["id"], row["generation"], "transport_failure", now)
-        with closing(self.db()) as db, db:
-            if startup:
-                db.execute(
-                    "UPDATE job SET status='cancelled',speed=0 WHERE status='cancelling' AND id IN (SELECT job_id FROM durable_request)"
-                )
+        if startup:
+            while True:
+                with closing(self.db()) as db:
+                    cancelling = db.execute(
+                        "SELECT j.id FROM job j JOIN durable_request d ON d.job_id=j.id "
+                        "WHERE j.status='cancelling' ORDER BY j.id LIMIT 100"
+                    ).fetchall()
+                if not cancelling:
+                    break
+                for row in cancelling:
+                    self.settle_cancel(row["id"], now)
         # Completion records publication, not perpetual ownership of the file.
         # Sonarr may move it after import. Availability belongs in the client
         # projection; recovery must not turn that handoff into a failed transfer.

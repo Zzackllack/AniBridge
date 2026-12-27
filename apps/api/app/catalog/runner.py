@@ -49,6 +49,7 @@ class Runner:
         self.children = children
         self.progress_log = progress_log or JobProgressLog()
         self.running: dict[str, tuple[dict, asyncio.Task, Lease]] = {}
+        self.lifecycle_lock = asyncio.Lock()
         self.stopping = False
 
     async def tick(self) -> None:
@@ -88,7 +89,7 @@ class Runner:
                             result.output,
                             result.evidence,
                         )
-                    except ContractError:
+                    except ContractError, FileNotFoundError:
                         if result.code != "ok":
                             raise
                         # The executor may have published an output that was
@@ -184,12 +185,13 @@ class Runner:
         try:
             while not self.stopping:
                 try:
-                    if needs_recovery:
-                        await database_call(
-                            self.jobs.recover, int(self.clock()), startup=True
-                        )
-                        needs_recovery = False
-                    await self.tick()
+                    async with self.lifecycle_lock:
+                        if needs_recovery:
+                            await database_call(
+                                self.jobs.recover, int(self.clock()), startup=True
+                            )
+                            needs_recovery = False
+                        await self.tick()
                 except sqlite3.Error, OSError:
                     # Ownership and completed executor results stay in memory;
                     # retry their durable transactions when storage recovers.

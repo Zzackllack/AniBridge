@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
 from datetime import datetime, timezone
@@ -48,30 +49,43 @@ class ClientJobs:
         values = hash_values(hashes)
         after = ""
         while True:
-            where = (
-                "c.hash>? AND "
-                + ("" if durable else "NOT ")
-                + "EXISTS (SELECT 1 FROM durable_request d WHERE d.job_id=c.job_id)"
-            )
-            params = [after]
-            if values is not None:
-                where += " AND c.hash IN (" + ",".join("?" for _ in values) + ")"
-                params.extend(values)
-            if category is not None:
-                where += " AND coalesce(c.category,'')=?"
-                params.append(category)
             with closing(self.jobs.db()) as db:
-                batch = [
-                    dict(row)
-                    for row in db.execute(
-                        f"SELECT c.* FROM clienttask c WHERE {where} ORDER BY c.hash LIMIT {ALIAS_BATCH_SIZE}",
-                        params,
-                    )
-                ]
+                batch = self._alias_page(
+                    db, after, values, durable=durable, category=category
+                )
             if not batch:
                 return
             after = batch[-1]["hash"]
             yield batch
+
+    @staticmethod
+    def _alias_page(
+        db: sqlite3.Connection,
+        after: str,
+        values: list[str] | None,
+        *,
+        durable: bool = True,
+        category: str | None = None,
+    ) -> list[dict]:
+        where = (
+            "c.hash>? AND "
+            + ("" if durable else "NOT ")
+            + "EXISTS (SELECT 1 FROM durable_request d WHERE d.job_id=c.job_id)"
+        )
+        params = [after]
+        if values is not None:
+            where += " AND c.hash IN (" + ",".join("?" for _ in values) + ")"
+            params.extend(values)
+        if category is not None:
+            where += " AND coalesce(c.category,'')=?"
+            params.append(category)
+        return [
+            dict(row)
+            for row in db.execute(
+                f"SELECT c.* FROM clienttask c WHERE {where} ORDER BY c.hash LIMIT {ALIAS_BATCH_SIZE}",
+                params,
+            )
+        ]
 
     def aliases(self, hashes: str = "all") -> list[dict]:
         """Small-selection compatibility helper; runtime history uses batches."""
@@ -104,16 +118,25 @@ class ClientJobs:
                         )
             yield from projected
 
-    def has_other_alias(self, job: str, requested: list[str] | set[str]) -> bool:
-        with closing(self.jobs.db()) as db:
-            return bool(
-                db.execute(
-                    "SELECT 1 FROM clienttask WHERE job_id=? AND hash NOT IN ("
-                    + ",".join("?" for _ in requested)
-                    + ") LIMIT 1",
-                    [job, *requested],
-                ).fetchone()
-            )
+    @staticmethod
+    def _has_other_alias(
+        db: sqlite3.Connection, job: str, requested: list[str] | set[str]
+    ) -> bool:
+        return bool(
+            db.execute(
+                "SELECT 1 FROM clienttask WHERE job_id=? AND hash NOT IN ("
+                + ",".join("?" for _ in requested)
+                + ") LIMIT 1",
+                [job, *requested],
+            ).fetchone()
+        )
+
+    def _cancel_for_removal(
+        self, db: sqlite3.Connection, job: sqlite3.Row, now: int
+    ) -> None:
+        target = self.jobs.cancellation_status(job["status"])
+        if target != job["status"]:
+            self.jobs.change_state(db, job["id"], target, job["prior_state"], now)
 
     def job_batches(self, hashes: str) -> Iterator[list[str]]:
         """Select at most 100 distinct jobs per read without loading history."""
@@ -146,18 +169,11 @@ class ClientJobs:
             for job in batch:
                 self.jobs.action(job, action, now, include_hashes=False)
 
-    def _public_path(self, path: str) -> str | None:
-        """Map one owned path into the published root, or nothing.
-
-        A completed result may be moved by an importer or replaced by a symlink
-        during the handoff. Never resurrect an arbitrary external path as a
-        public download path: clients could then follow, import, or delete it.
-        """
+    def _relative_path(self, path: str) -> Path | None:
         try:
-            relative = Path(path).resolve().relative_to(self.jobs.download_dir)
+            return Path(path).resolve().relative_to(self.jobs.download_dir)
         except OSError, ValueError:
             return None
-        return str(Path(self.public_root) / relative)
 
     def view(self, alias: dict, row: dict | None = None) -> dict:
         if row is None:
@@ -165,24 +181,25 @@ class ClientJobs:
         projection = self.jobs.project(row)
         content = projection["content_path"] or ""
         save = alias["save_path"] or str(self.jobs.download_dir)
-        if content:
+        # A replaced handoff path is unsafe even without public path mapping.
+        relative = None
+        if content and not Path(content).is_symlink():
+            relative = self._relative_path(content)
+        outside_root = bool(content and relative is None)
+        if relative is None:
+            content = ""
+        else:
             save = str(Path(content).parent)
-        outside_root = False
         if self.public_root:
-            mapped_save = self._public_path(save)
-            mapped_content = self._public_path(content) if content else None
-            if content and mapped_content is None:
-                # Keep completion state and progress, but expose no stale or
-                # external content path. Only the alias save path (validated at
-                # admission) or the published root may reappear as a fallback.
-                outside_root = True
-                content = ""
-                mapped_save = self._public_path(
-                    alias["save_path"] or str(self.jobs.download_dir)
-                )
-            else:
-                content = mapped_content or ""
-            save = mapped_save or str(self.public_root)
+            public_root = Path(self.public_root)
+            relative_save = (
+                relative.parent if relative is not None else self._relative_path(save)
+            )
+            save = str(
+                public_root if relative_save is None else public_root / relative_save
+            )
+            if relative is not None:
+                content = str(public_root / relative)
         view = {
             **projection,
             "hash": alias["hash"],
@@ -211,38 +228,42 @@ class ClientJobs:
         result = job.get("result_path")
         if result:
             target = Path(result)
-            try:
-                if not target.is_symlink() and target.resolve().is_relative_to(
-                    self.jobs.download_dir
-                ):
-                    target.unlink(missing_ok=True)
-            except OSError:
-                pass
+            if not target.is_symlink() and target.resolve().is_relative_to(
+                self.jobs.download_dir
+            ):
+                target.unlink(missing_ok=True)
         try:
             payload = json.loads(job.get("payload") or "{}")
             root, _ = output_paths(payload, job["id"])
         except KeyError, TypeError, ValueError:
             return
-        try:
-            if root.is_symlink() or not root.resolve().is_relative_to(
-                self.jobs.download_dir
-            ):
-                return
-        except OSError:
+        if root.is_symlink() or not root.resolve().is_relative_to(
+            self.jobs.download_dir
+        ):
             return
-        shutil.rmtree(root, ignore_errors=True)
+        try:
+            shutil.rmtree(root)
+        except FileNotFoundError:
+            pass
 
     def remove(self, hashes: str, delete_files: bool, now: int) -> None:
-        for aliases in self.alias_batches(hashes):
-            grouped: dict[str, list[str]] = {}
-            for alias in aliases:
-                grouped.setdefault(alias["job_id"], []).append(alias["hash"])
+        values = hash_values(hashes)
+        after = ""
+        while True:
             with closing(self.jobs.db()) as db, db:
+                # Choose the aliases under the same lock used to admit them.
                 db.execute("BEGIN IMMEDIATE")
-                for job, submitted in grouped.items():
+                aliases = self._alias_page(db, after, values)
+                if not aliases:
+                    return
+                after = aliases[-1]["hash"]
+                grouped: dict[str, list[str]] = {}
+                for alias in aliases:
+                    grouped.setdefault(alias["job_id"], []).append(alias["hash"])
+                for job_id, submitted in grouped.items():
                     body = json.dumps(
                         {
-                            "job_id": job,
+                            "job_id": job_id,
                             "hashes": submitted,
                             "delete_files": delete_files,
                         }
@@ -251,44 +272,51 @@ class ClientJobs:
                         "INSERT INTO catalog_task VALUES(?, 'remove_aliases', 'queued', ?, 1, ?, ?)",
                         (str(uuid4()), body, now, now),
                     )
-            # Each bounded intent survives a crash before cancellation. A job
-            # spanning several intents is cancelled when its final alias settles.
-            for job, submitted in grouped.items():
-                if not self.has_other_alias(job, submitted):
-                    self.jobs.action(job, "cancel", now, include_hashes=False)
+                    if not self._has_other_alias(db, job_id, submitted):
+                        job = db.execute(
+                            "SELECT j.id,j.status,d.prior_state FROM job j "
+                            "JOIN durable_request d ON d.job_id=j.id WHERE j.id=?",
+                            (job_id,),
+                        ).fetchone()
+                        self._cancel_for_removal(db, job, now)
+            if len(aliases) < ALIAS_BATCH_SIZE:
+                return
 
     def settle_removals(self, running: set[str], now: int) -> None:
         with closing(self.jobs.db()) as db:
-            tasks = [
-                dict(row)
+            task_ids = [
+                row["id"]
                 for row in db.execute(
-                    f"SELECT * FROM catalog_task WHERE type='remove_aliases' AND state='queued' ORDER BY created_at LIMIT {TASK_BATCH_SIZE}"
+                    "SELECT id FROM catalog_task WHERE type='remove_aliases' "
+                    "AND state='queued' ORDER BY created_at,rowid LIMIT ?",
+                    (TASK_BATCH_SIZE,),
                 )
             ]
-        for task in tasks:
-            body = json.loads(task["body"])
-            job_id, requested = body["job_id"], set(body["hashes"])
-            job = self.jobs.get(job_id, include_hashes=False)
-            final_alias = not self.has_other_alias(job_id, requested)
-            if final_alias:
-                # Capture output before cancellation clears completion exposure.
-                self.jobs.action(job_id, "cancel", now, include_hashes=False)
-                if job_id in running:
-                    continue
-                self.jobs.settle_cancel(job_id, now)
+        for task_id in task_ids:
             with closing(self.jobs.db()) as db, db:
                 db.execute("BEGIN IMMEDIATE")
-                other = db.execute(
-                    "SELECT 1 FROM clienttask WHERE job_id=? AND hash NOT IN ("
-                    + ",".join("?" for _ in requested)
-                    + ") LIMIT 1",
-                    [job_id, *requested],
+                task = db.execute(
+                    "SELECT body FROM catalog_task WHERE id=? AND state='queued'",
+                    (task_id,),
                 ).fetchone()
-                if not other and body["delete_files"]:
-                    # A cancelled transfer has no published result, only bounded
-                    # attempt partials. Deleting the owned root also frees those;
-                    # result cleanup alone would leak them for the job lifetime.
-                    self.discard_output(job)
+                if task is None:
+                    continue
+                body = json.loads(task["body"])
+                job_id, requested = body["job_id"], set(body["hashes"])
+                if not self._has_other_alias(db, job_id, requested):
+                    job = db.execute(
+                        "SELECT j.id,j.status,j.result_path,d.payload,d.prior_state "
+                        "FROM job j JOIN durable_request d ON d.job_id=j.id WHERE j.id=?",
+                        (job_id,),
+                    ).fetchone()
+                    # Serialize the final-alias decision with admission. Wait
+                    # for the executor to release the files before cleanup.
+                    self._cancel_for_removal(db, job, now)
+                    if job_id in running:
+                        continue
+                    self.jobs.settle_cancel_in_transaction(db, job_id, now)
+                    if body["delete_files"]:
+                        self.discard_output(dict(job))
                 for value in requested:
                     db.execute(
                         "DELETE FROM grab_alias WHERE hash=? AND job_id=?",
@@ -300,5 +328,5 @@ class ClientJobs:
                     )
                 db.execute(
                     "UPDATE catalog_task SET state='succeeded',version=version+1,updated_at=? WHERE id=?",
-                    (now, task["id"]),
+                    (now, task_id),
                 )

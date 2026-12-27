@@ -1,10 +1,52 @@
 """Subprocess supervision tests, separate from provider or media import proof."""
 
 import asyncio
+import os
 import sys
 
 import pytest
 from app.catalog.executor import SubprocessExecutor
+
+
+def test_executor_passes_runtime_settings_without_api_credentials(
+    tmp_path, monkeypatch
+):
+    settings = {
+        "PYTHONPATH": str(tmp_path),
+        "SSL_CERT_FILE": str(tmp_path / "ca.pem"),
+    }
+    credentials = (
+        "CATALOG_API_TOKEN",
+        "CATALOG_API_TOKEN_FILE",
+        "INDEXER_API_KEY",
+        "MANAGEMENT_API_TOKEN",
+        "QBIT_PASSWORD",
+        "STRM_PROXY_SECRET",
+        "HTTPS_PROXY",
+        "PROVIDER_PREMIUM_TOKEN",
+    )
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+    for key in credentials:
+        monkeypatch.setenv(key, "test-fixture")
+    expected = {
+        **settings,
+        "MALLOC_ARENA_MAX": "1",
+        "ANIBRIDGE_SUPERVISOR_PID": str(os.getpid()),
+    }
+    script = (
+        "import os;"
+        f"assert not set({credentials!r}) & os.environ.keys();"
+        f"assert all(os.environ[k] == v for k, v in {expected!r}.items())"
+    )
+    assert (
+        asyncio.run(
+            SubprocessExecutor({}, (), tmp_path)._run(
+                "timeit", ["-n", "1", "-r", "1", script], deadline=5
+            )
+        )
+        == 0
+    )
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux child enforcement")
@@ -66,6 +108,27 @@ def test_absolute_deadline_overrides_continuous_activity_growth(tmp_path):
 
     asyncio.run(scenario())
     assert activity.stat().st_size > 1
+
+
+def test_diagnostic_pipe_deadline_reaps_descendants_after_child_exit(tmp_path):
+    import json
+
+    diagnostic = tmp_path / "failure.json"
+    script = (
+        "import subprocess,sys;"
+        "subprocess.Popen([sys.executable,'-c','import time;time.sleep(5)'])"
+    )
+    executor = SubprocessExecutor({}, (), tmp_path)
+    with pytest.raises(TimeoutError, match="diagnostic pipes did not close"):
+        asyncio.run(
+            executor._run(
+                "timeit",
+                ["-n", "1", "-r", "1", script],
+                deadline=4,
+                diagnostic=diagnostic,
+            )
+        )
+    assert json.loads(diagnostic.read_text())["reason"] == "diagnostic_drain_deadline"
 
 
 def test_bounded_cleanup_timeout_does_not_mask_the_original_fault(

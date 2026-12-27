@@ -9,6 +9,7 @@ import time
 from collections.abc import Iterable, Iterator
 from itertools import chain
 from pathlib import Path
+from stat import S_ISREG
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -151,19 +152,23 @@ def files(request: Request, hash: str = "", session: Session = Depends(get_sessi
         from app.api.qbittorrent.torrents import torrents_files
 
         return torrents_files(session=session, hash=hash)
-    view = runtime(request).client.view(alias)
-    job = runtime(request).jobs.get(alias["job_id"])
-    if (
-        not view["content_path"]
-        or not job["result_path"]
-        or not Path(job["result_path"]).is_file()
-    ):
+    service = runtime(request)
+    job = service.jobs.get(alias["job_id"], include_hashes=False)
+    view = service.client.view(alias, job)
+    if not view["content_path"]:
+        return []
+    path = Path(job["result_path"])
+    try:
+        info = path.stat(follow_symlinks=False)
+    except FileNotFoundError, NotADirectoryError:
+        return []
+    if not S_ISREG(info.st_mode):
         return []
     return [
         {
             "index": 0,
-            "name": Path(job["result_path"]).name,
-            "size": Path(job["result_path"]).stat().st_size,
+            "name": path.name,
+            "size": info.st_size,
             "progress": view["progress"],
             "priority": 1,
             "is_seed": view["progress"] == 1,

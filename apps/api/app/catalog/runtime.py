@@ -130,11 +130,14 @@ class Runtime:
     async def removals(self) -> None:
         while True:
             try:
-                await call(
-                    self.client.settle_removals,
-                    set(self.runner.running),
-                    int(self.clock()),
-                )
+                # Claim commits in a worker thread before the executor is added
+                # to running. Cleanup must not snapshot ownership in that gap.
+                async with self.runner.lifecycle_lock:
+                    await call(
+                        self.client.settle_removals,
+                        set(self.runner.running),
+                        int(self.clock()),
+                    )
             except OSError, sqlite3.Error:
                 await asyncio.sleep(1)
             await asyncio.sleep(0.1)

@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 
 import pytest
 from app.catalog.jobs import JobError, Jobs, decode
@@ -188,6 +189,34 @@ def test_periodic_recovery_only_consumes_an_expired_lease(tmp_path):
     assert jobs.get(job)["attempts"] == 1
     # Recovery keeps the request and alias available for the retry.
     assert jobs.get(job)["hashes"]
+
+
+def test_startup_settles_cancellation_with_normal_lifecycle_metadata(tmp_path):
+    from app.catalog.jobs import timestamp
+
+    jobs = setup_jobs(tmp_path)
+    job = jobs.admit(grab(tmp_path), NOW)[0]
+    jobs.claim(NOW)
+    pending = jobs.action(job, "cancel", NOW + 1)
+    with closing(jobs.db()) as db, db:
+        db.execute(
+            "UPDATE durable_request SET lease_until=? WHERE job_id=?", (NOW + 60, job)
+        )
+    jobs.recover(NOW + 2, startup=True)
+    completed = jobs.get(job)
+    assert completed["status"] == "cancelled"
+    assert completed["version"] == pending["version"] + 1
+    assert completed["generation"] == pending["generation"]
+    assert completed["updated_at"] == timestamp(NOW + 2)
+    with closing(jobs.db()) as db:
+        assert (
+            db.execute(
+                "SELECT lease_until FROM durable_request WHERE job_id=?", (job,)
+            ).fetchone()[0]
+            == 0
+        )
+    jobs.recover(NOW + 3, startup=True)
+    assert jobs.get(job) == completed
 
 
 def test_capacity_and_disabled_provider(tmp_path):
@@ -600,6 +629,78 @@ def test_alias_removal_waits_for_child_and_rechecks_output_containment(tmp_path)
     assert outside.read_text() == "preserve"
 
 
+def test_removal_waits_for_executor_after_claim_commits(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    from threading import Event
+    from types import SimpleNamespace
+
+    from app.catalog.child_budget import ChildBudget
+    from app.catalog.client import ClientJobs
+    from app.catalog.output_paths import output_paths
+    from app.catalog.runner import Runner
+    from app.catalog.runtime import Runtime
+
+    jobs = setup_jobs(tmp_path)
+    job = jobs.admit(grab(tmp_path), NOW)[0]
+    root, _ = output_paths(json.loads(jobs.get(job)["payload"]), job)
+    root.mkdir()
+    client = ClientJobs(jobs)
+    digest = client.aliases()[0]["hash"]
+    claim = jobs.claim
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        claim_committed = asyncio.Event()
+        allow_claim_return = Event()
+        reaping = asyncio.Event()
+        allow_reap = asyncio.Event()
+
+        def claim_with_delayed_return(*args):
+            row = claim(*args)
+            if row:
+                loop.call_soon_threadsafe(claim_committed.set)
+                assert allow_claim_return.wait(timeout=5)
+            return row
+
+        async def execute(payload, progress):
+            try:
+                await asyncio.Future()
+            finally:
+                reaping.set()
+                await allow_reap.wait()
+
+        monkeypatch.setattr(jobs, "claim", claim_with_delayed_return)
+        runner = Runner(jobs, execute, clock=lambda: NOW, children=ChildBudget())
+        runtime = SimpleNamespace(client=client, runner=runner, clock=lambda: NOW)
+        tasks = [asyncio.create_task(runner.run())]
+        try:
+            async with asyncio.timeout(4):
+                await claim_committed.wait()
+                await asyncio.to_thread(client.remove, digest, True, NOW)
+                tasks.append(asyncio.create_task(Runtime.removals(runtime)))
+                await asyncio.sleep(0.15)
+                assert root.is_dir()
+                assert jobs.get(job)["status"] == "cancelling"
+
+                allow_claim_return.set()
+                await reaping.wait()
+                assert root.is_dir()
+                allow_reap.set()
+                while client.aliases():
+                    await asyncio.sleep(0.01)
+                assert jobs.get(job)["status"] == "cancelled"
+                assert not root.exists()
+        finally:
+            allow_claim_return.set()
+            allow_reap.set()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("delete_files", [True, False])
 def test_alias_removal_honors_delete_files_for_cancelled_partials(
     tmp_path, delete_files
@@ -629,7 +730,10 @@ def test_alias_removal_honors_delete_files_for_cancelled_partials(
     assert root.exists() is not delete_files
 
 
-def test_public_view_never_exposes_output_resolving_outside_download_root(tmp_path):
+@pytest.mark.parametrize("public_root", [None, "/client/downloads"])
+def test_view_never_exposes_output_resolving_outside_download_root(
+    tmp_path, public_root
+):
     from app.catalog.client import ClientJobs
 
     jobs = setup_jobs(tmp_path)
@@ -646,10 +750,10 @@ def test_public_view_never_exposes_output_resolving_outside_download_root(tmp_pa
     # A replaced handoff path must not make /torrents/info raise or publish a
     # path outside DOWNLOAD_DIR. The completed ledger state remains intact.
     output.symlink_to(imported)
-    client = ClientJobs(jobs, "/client/downloads")
+    client = ClientJobs(jobs, public_root)
     view = client.view(client.aliases()[0])
     assert view["content_path"] == ""
-    assert view["save_path"] == "/client/downloads"
+    assert view["save_path"] == (public_root or str(jobs.download_dir))
     assert view["anibridge_output_missing"] is True
     assert jobs.get(job)["status"] == "completed"
 

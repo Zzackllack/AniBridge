@@ -5,8 +5,8 @@ outline: false
 
 # Jobs & Events
 
-The endpoints on this page are the legacy job API used by direct downloads and
-legacy search. Query mode uses durable local jobs exposed through the
+The direct download and job-event endpoints are available in legacy mode.
+Query mode uses durable local jobs exposed through the
 qBittorrent shim, plus optional `/api/v1/jobs/*` management endpoints. Both paths
 download media locally.
 
@@ -35,7 +35,7 @@ Content-Type: application/json
 Accepted fields are `link`, `slug`, `season`, `episode`, `provider`, `language`,
 and `title_hint`. `provider` is a direct-host preference (default `VOE`) and
 `language` defaults to `German Dub`. This endpoint bypasses search and creates a
-legacy job; query-mode clients should use the qBittorrent shim instead.
+legacy job. Use the qBittorrent shim to submit query-mode jobs.
 
 ## SSE Notes
 
@@ -47,6 +47,13 @@ Query mode is driven by the qBittorrent shim (`/api/v2/torrents/add`,
 `/torrents/info`, `/sync/maindata`, and related routes). Jobs are durable local
 records; progress is reported from 0 to 1 and reaches completion only after the
 final file is published.
+
+After a client moves the file into its library, the job still reports completion.
+The content path and file listing become empty once the source is gone. Removing
+one of several equivalent torrent hashes leaves the other hashes and their job
+available. Removing the last hash cancels the job and waits for its executor to
+release the files before cleanup. Adding a hash with a pending removal returns
+HTTP 409 until that removal settles.
 
 Optional local management endpoints:
 

@@ -1,6 +1,7 @@
 """Moving imported bytes must not rewrite a proven transfer as a failure."""
 
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,66 @@ from app.catalog.client import ClientJobs
 from app.catalog.jobs import Jobs
 from app.catalog.qbit_http import get_session, router
 from test_jobs import NOW, grab, setup_jobs
+
+
+def test_torrent_files_tolerates_move_after_projection(tmp_path, monkeypatch):
+    from app.catalog.qbit_http import files
+
+    jobs = setup_jobs(tmp_path)
+    job = jobs.admit(grab(tmp_path), NOW)[0]
+    claim = jobs.claim(NOW)
+    source = jobs.download_dir / "verified.mkv"
+    source.write_bytes(b"synthetic output")
+    assert jobs.finish(job, claim["generation"], "ok", NOW + 1, source)
+    library = tmp_path / "library.mkv"
+    client = ClientJobs(jobs)
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(catalog=SimpleNamespace(jobs=jobs, client=client))
+        )
+    )
+    view = client.view
+    stat = Path.stat
+    projected = False
+
+    def mark_projection(alias, row):
+        nonlocal projected
+        result = view(alias, row)
+        assert result["content_path"] == str(source)
+        projected = True
+        return result
+
+    def move_before_file_stat(path, *args, **kwargs):
+        if projected and path == source:
+            source.rename(library)
+        return stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(client, "view", mark_projection)
+    monkeypatch.setattr(Path, "stat", move_before_file_stat)
+    assert files(request, client.aliases()[0]["hash"]) == []
+    assert library.read_bytes() == b"synthetic output"
+    assert jobs.get(job)["status"] == "completed"
+
+
+def test_completion_sizes_open_file_if_source_moves_after_sync(tmp_path, monkeypatch):
+    from app.catalog import jobs as jobs_module
+
+    jobs = setup_jobs(tmp_path)
+    job = jobs.admit(grab(tmp_path), NOW)[0]
+    claim = jobs.claim(NOW)
+    source = jobs.download_dir / "verified.mkv"
+    source.write_bytes(b"synthetic output")
+    library = tmp_path / "library.mkv"
+    sync_directory = jobs_module.fsync_directory
+
+    def move_before_directory_sync(path):
+        source.rename(library)
+        sync_directory(path)
+
+    monkeypatch.setattr(jobs_module, "fsync_directory", move_before_directory_sync)
+    assert jobs.finish(job, claim["generation"], "ok", NOW + 1, source)
+    assert jobs.get(job)["total_bytes"] == library.stat().st_size
+    assert jobs.projection(job)["anibridge_output_missing"] is True
 
 
 def test_import_move_preserves_completion_and_explicit_retry(tmp_path):

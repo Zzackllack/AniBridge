@@ -12,6 +12,7 @@ from pathlib import Path
 
 from catalog_core.files import atomic_write
 from catalog_core.json_codec import dumps, loads
+from catalog_core.supervisor import child_environment
 
 from .async_database import call as database_call
 from .child_status import read_finished_status, read_status
@@ -68,11 +69,10 @@ class SubprocessExecutor:
             # Upstream parser imports start pool-maintenance threads. glibc's
             # per-thread arena reservations otherwise exhaust RLIMIT_AS before
             # any media work. Limit arenas, keeping the 256-MiB cap unchanged.
-            env={
-                **os.environ,
-                "MALLOC_ARENA_MAX": "1",
-                "ANIBRIDGE_SUPERVISOR_PID": str(os.getpid()),
-            },
+            env=child_environment(
+                MALLOC_ARENA_MAX="1",
+                ANIBRIDGE_SUPERVISOR_PID=str(os.getpid()),
+            ),
         )
         started = changed_at = time.monotonic()
         previous = None
@@ -167,7 +167,13 @@ class SubprocessExecutor:
                     await asyncio.wait_for(process.wait(), 0.2)
                 except TimeoutError:
                     pass
-            detail, stdout = await asyncio.gather(errors, output)
+            # The direct child can exit while a descendant still holds a pipe.
+            operation = "diagnostic_drain"
+            _, pending = await asyncio.wait((errors, output), timeout=2)
+            if pending:
+                timeout_reason = "diagnostic_drain_deadline"
+                raise TimeoutError("child diagnostic pipes did not close")
+            detail, stdout = errors.result(), output.result()
             code = process.returncode
             if detail == b"diagnostic_limit" or stdout == b"diagnostic_limit":
                 code, detail = -1, b"diagnostic_limit"
@@ -193,11 +199,12 @@ class SubprocessExecutor:
                 parent_failure = (type(exc).__name__, operation + "_failed")
             raise
         finally:
-            if process.returncode is None:
+            if process.returncode is None or not (errors.done() and output.done()):
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+            if process.returncode is None:
                 try:
                     # Bounded reap. A child stuck in uninterruptible sleep can
                     # outlive SIGKILL; that cleanup delay must not replace the
@@ -208,6 +215,9 @@ class SubprocessExecutor:
                         "catalog child did not exit after SIGKILL; cleanup bounded job_id=%s",
                         job_id,
                     )
+            _, pending = await asyncio.wait((errors, output), timeout=2)
+            for task in pending:
+                task.cancel()
             await asyncio.gather(errors, output, return_exceptions=True)
             if timeout_reason and diagnostic:
                 _write_failure_diagnostic(
