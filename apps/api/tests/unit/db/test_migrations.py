@@ -353,6 +353,34 @@ def test_startup_migrates_only_preflight_database(tmp_path, monkeypatch):
     assert unrelated.read_bytes() == before
 
 
+def test_startup_migration_uses_literal_database_path(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    from alembic import command
+
+    original = _load_db(tmp_path / "original", monkeypatch)
+    command.upgrade(original._get_alembic_config(), "20260204_0003")
+    original.dispose_engine()
+    models = _load_db(tmp_path / "storage?100%", monkeypatch)
+    filename = tmp_path / "storage?100%/data/anibridge_jobs.db"
+    (tmp_path / "original/data/anibridge_jobs.db").rename(filename)
+    unrelated = tmp_path / "storage"
+    with closing(sqlite3.connect(unrelated)) as db:
+        db.execute("CREATE TABLE untouched(value TEXT)")
+    before = unrelated.read_bytes()
+
+    models.apply_migrations()
+
+    with closing(sqlite3.connect(filename)) as db:
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (
+            HEAD_REVISION,
+        )
+    assert _get_version(models) == HEAD_REVISION
+    assert unrelated.read_bytes() == before
+    models.dispose_engine()
+
+
 def test_killed_upgrade_rolls_back_ddl_and_can_resume(tmp_path, monkeypatch):
     """Kill SQLite between migration statements, using only disposable DBs."""
     import os

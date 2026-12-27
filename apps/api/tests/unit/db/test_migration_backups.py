@@ -98,6 +98,10 @@ def test_failed_backup_sync_stops_upgrade_and_retry_preserves_backup(
             patch.setattr(preflight, "fsync_directory", failure)
         with pytest.raises(OSError, match="injected backup sync failure"):
             models.apply_migrations()
+        # A failed directory sync leaves a visible link. Retrying must still
+        # make it durable before touching the original database.
+        with pytest.raises(OSError, match="injected backup sync failure"):
+            models.apply_migrations()
     assert filename.read_bytes() == original
     assert not list(filename.parent.glob(".catalog-backup-*"))
     backup = filename.with_name(filename.name + ".pre-catalog-v3.backup")

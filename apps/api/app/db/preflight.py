@@ -99,6 +99,17 @@ def _unversioned_revision(tables: set[str]) -> str:
     return STRM_REVISION if "strmurlmapping" in tables else SITE_KEY_REVISION
 
 
+def _expected_tables(revision: str) -> set[str]:
+    expected = set(BASE)
+    if revision in ("20260203_0001", SITE_KEY_REVISION):
+        expected.remove("strmurlmapping")
+    elif revision != STRM_REVISION:
+        expected |= ADDITIONS
+        if revision != "20260927_0004":
+            expected |= {"catalog_control", "catalog_update"}
+    return expected
+
+
 def verify_backup(filename: Path) -> None:
     """Refuse an unusable retained backup instead of silently replacing it."""
     if filename.is_symlink() or not filename.is_file():
@@ -128,22 +139,7 @@ def verify_backup(filename: Path) -> None:
                     "Retained migration backup has an unsupported revision"
                 )
             data = tables - {"alembic_version"}
-            expected = set(BASE)
-            if (revision or _unversioned_revision(data)) in (
-                "20260203_0001",
-                SITE_KEY_REVISION,
-            ):
-                expected.remove("strmurlmapping")
-            if revision in (
-                "20260927_0004",
-                "20260928_0005",
-                "20260929_0006",
-                "20260930_0007",
-                HEAD,
-            ):
-                expected |= ADDITIONS
-            if revision in ("20260928_0005", "20260929_0006", "20260930_0007", HEAD):
-                expected |= {"catalog_control", "catalog_update"}
+            expected = _expected_tables(revision or _unversioned_revision(data))
             if data != expected:
                 raise RuntimeError(
                     "Retained migration backup has an unsupported schema"
@@ -176,19 +172,7 @@ def backup_before_upgrade(filename: Path) -> str | None:
         if not data:
             return None
         legacy_stamp = _unversioned_revision(data) if revision is None else None
-        expected = set(BASE)
-        if (revision or legacy_stamp) in ("20260203_0001", SITE_KEY_REVISION):
-            expected.remove("strmurlmapping")
-        if revision in (
-            "20260927_0004",
-            "20260928_0005",
-            "20260929_0006",
-            "20260930_0007",
-            HEAD,
-        ):
-            expected |= ADDITIONS
-        if revision in ("20260928_0005", "20260929_0006", "20260930_0007", HEAD):
-            expected |= {"catalog_control", "catalog_update"}
+        expected = _expected_tables(revision or legacy_stamp)
         if data != expected:
             raise RuntimeError(
                 "Unsupported private database tables; no schema was changed"
@@ -283,6 +267,9 @@ def backup_before_upgrade(filename: Path) -> str | None:
         backup = filename.with_name(filename.name + ".pre-catalog-v3.backup")
         if backup.exists():
             verify_backup(backup)
+            # A previous attempt can fail after link() but before syncing its
+            # parent. Do not start migrations until that link is durable.
+            fsync_directory(backup.parent)
             return legacy_stamp
         descriptor, name = tempfile.mkstemp(
             prefix=".catalog-backup-", dir=backup.parent

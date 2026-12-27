@@ -9,6 +9,7 @@ from fastapi import HTTPException
 # Defer logger configuration to application startup
 
 from sqlmodel import SQLModel, Field, Session, create_engine, select, Column, JSON
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import registry as sa_registry
 from sqlalchemy.pool import NullPool
 
@@ -165,7 +166,8 @@ class ClientTask(ModelBase, table=True):
 
 
 # ---------------- Engine and Session utilities
-DATABASE_URL = f"sqlite:///{(DATA_DIR / 'anibridge_jobs.db').as_posix()}"
+# Keep literal filenames out of URL parsing and ConfigParser interpolation.
+DATABASE_URL = URL.create("sqlite", database=str(DATA_DIR / "anibridge_jobs.db"))
 logger.debug(f"DATABASE_URL: {DATABASE_URL}")
 
 engine = create_engine(
@@ -194,8 +196,7 @@ def _get_alembic_config() -> "Config":
         config = Config()
 
     migrations_path = Path(__file__).resolve().parent / "migrations"
-    config.set_main_option("script_location", str(migrations_path))
-    config.set_main_option("sqlalchemy.url", DATABASE_URL)
+    config.set_main_option("script_location", str(migrations_path).replace("%", "%%"))
     # Keep startup migrations on the same database we inspected and backed up.
     # DATABASE_URL remains an Alembic CLI override, not a second startup target.
     config.attributes["database_url"] = DATABASE_URL

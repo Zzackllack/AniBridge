@@ -4,7 +4,7 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import URL, engine_from_config, pool
 
 from app.db import models
 
@@ -16,14 +16,11 @@ if config.config_file_name is not None:
 target_metadata = models.ModelBase.metadata
 
 
-def _get_database_url() -> str:
+def _get_database_url() -> str | URL:
     if explicit := config.attributes.get("database_url"):
         return explicit
     env_url = os.getenv("DATABASE_URL")
     return env_url or models.DATABASE_URL
-
-
-config.set_main_option("sqlalchemy.url", _get_database_url())
 
 
 def run_migrations_offline() -> None:
@@ -45,6 +42,7 @@ def run_migrations_online() -> None:
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
+        url=_get_database_url(),
         poolclass=pool.NullPool,
     )
 
