@@ -185,7 +185,12 @@ def create_app(
                 validated = True
                 if enabled is not None and request.provider not in enabled:
                     return error(503, "catalog_unavailable")
-                operation = request.operation
+                # Assignment scans share the bounded native-read admission.
+                operation = (
+                    "native"
+                    if request.operation == "assignments"
+                    else request.operation
+                )
                 client = http.client.host if http.client else "unknown"
                 if not admission.enter(client, operation):
                     return error(429, "admission_busy")

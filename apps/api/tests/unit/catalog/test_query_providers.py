@@ -83,7 +83,7 @@ def test_long_series_target_and_correction_before_pagination(tmp_path, schema_ve
             {"t": "tvsearch", "tvdbid": "123", "season": "5", "ep": "101"}, now=NOW
         )
         assert total == 4 and len(rows) == 4
-        assert client.requests == 2
+        assert client.requests == 3
         assert all((r["native_season"], r["native_episode"]) == (1, 2) for r in rows)
         rows, total, _ = await search.search(
             {"t": "tvsearch", "tvdbid": "123", "season": "5", "offset": "100"},

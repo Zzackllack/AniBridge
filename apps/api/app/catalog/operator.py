@@ -17,7 +17,7 @@ from catalog_core import schema
 
 from .config import Config, from_env
 from .overrides import Overrides
-from .query_local import materialize
+from .query_local import episode_conflicts, materialize
 
 
 class CorrectionStore:
@@ -84,16 +84,41 @@ async def apply(config: Config, database: Path, directory: Path, body: dict) -> 
             batches.append(result.response)
             if offset + len(result.response.rows) >= result.response.total:
                 break
-        require(
-            len(
-                {
-                    (r.revision, r.snapshot_digest)
-                    for r in [candidates.response, *batches]
-                }
+        evidence = [candidates.response, *batches]
+        target = body["target"]
+        assignments = None
+        if body["entity_kind"] == "episode" and any(
+            title.title_id == body["title_id"]
+            and any(
+                (mapping.namespace, mapping.external_id)
+                == (target["namespace"], target["external_id"])
+                for mapping in title.mappings
             )
-            == 1,
+            for response in evidence
+            for title in response.titles
+        ):
+            witness = await client.fetch(
+                Request(
+                    operation="assignments",
+                    params={"t": "search"},
+                    title_ids=[body["title_id"]],
+                )
+            )
+            require(
+                witness.state != "stale",
+                "current metadata required to create a correction",
+            )
+            assignments = witness.response
+            evidence.append(assignments)
+        require(
+            len({(r.revision, r.snapshot_digest) for r in evidence}) == 1,
             "catalog changed; retry correction",
         )
+        if assignments is not None:
+            require(
+                not episode_conflicts(assignments, {"new": body}),
+                "canonical assignment belongs to another episode",
+            )
         with tempfile.TemporaryDirectory(
             prefix="override-", dir=directory
         ) as temporary:

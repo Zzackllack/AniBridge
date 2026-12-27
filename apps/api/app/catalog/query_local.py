@@ -247,6 +247,30 @@ def overrides(database: Path, provider: str = "aniworld.to") -> list[dict]:
         return rows
 
 
+def episode_conflicts(response: Response, corrections: dict[str, dict]) -> set[str]:
+    assignments = response.assignments
+    require(assignments is not None, "episode assignments unavailable")
+    titles = {
+        (title.title_id, mapping.namespace, mapping.external_id): mapping.mapping_id
+        for title in response.titles
+        for mapping in title.mappings
+    }
+    owners = {
+        (item.mapping_id, item.season, item.episode): item.entity_id
+        for item in assignments
+    }
+    conflicts = set()
+    for correction_id, body in corrections.items():
+        target = body["target"]
+        mapping = titles.get(
+            (body["title_id"], target["namespace"], target["external_id"])
+        )
+        owner = owners.get((mapping, target["season"], target["episode"]))
+        if owner is not None and owner != body["entity_id"]:
+            conflicts.add(correction_id)
+    return conflicts
+
+
 class Search:
     def __init__(
         self,
@@ -337,6 +361,45 @@ class Search:
             result = await self.client.fetch(request)
         results.append(result)
         return result.response
+
+    async def conflicting_episodes(
+        self, batches: list[Response], local: list[dict], results: list[Result]
+    ) -> set[str]:
+        if not local:
+            return set()
+        visible = {row.entity_id for batch in batches for row in batch.rows}
+        published = {
+            (title.title_id, mapping.namespace, mapping.external_id)
+            for batch in batches
+            for title in batch.titles
+            for mapping in title.mappings
+        }
+        corrections = {}
+        for row in local:
+            if row["entity_id"] not in visible:
+                continue
+            body = json.loads(row["body"])
+            target = body["target"]
+            if (
+                body["entity_kind"] == "episode"
+                and (body["title_id"], target["namespace"], target["external_id"])
+                in published
+            ):
+                corrections[row["id"]] = body
+        if not corrections:
+            return set()
+        # A published assignment can point to an older or unreleased episode.
+        # Ask only for affected title IDs and compare the coordinates locally.
+        witness = await self.fetch(
+            Request(
+                operation="assignments",
+                provider=self.provider,
+                params={"t": "search"},
+                title_ids=sorted({body["title_id"] for body in corrections.values()}),
+            ),
+            results,
+        )
+        return episode_conflicts(witness, corrections)
 
     async def batches(
         self,
@@ -541,6 +604,7 @@ class Search:
                         results,
                         categories if parsed.categories is not None else None,
                     )
+                    conflicts = await self.conflicting_episodes(batches, local, results)
                     if (
                         len(
                             {
@@ -557,7 +621,7 @@ class Search:
                     rows, total, headers = await self.project(
                         batches,
                         parsed,
-                        local,
+                        [row for row in local if row["id"] not in conflicts],
                         now=now,
                         modes=modes,
                         languages=languages,

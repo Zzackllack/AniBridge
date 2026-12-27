@@ -18,6 +18,7 @@ from catalog_core.query import parse
 
 MAX_RESPONSE = 2 * 1024**2
 TITLE_ALIAS_LIMIT = 32
+EPISODE_ASSIGNMENT_LIMIT = 2000
 Timestamp = Annotated[int, Field(ge=0, le=MAX_TIMESTAMP)]
 PARAMS = {
     "t",
@@ -63,7 +64,7 @@ class Model(BaseModel):
 
 
 class Request(Model):
-    operation: Literal["titles", "native", "recent"]
+    operation: Literal["titles", "native", "recent", "assignments"]
     provider: Literal["aniworld.to", "s.to", "megakino", "filmo.to"] = "aniworld.to"
     params: dict[str, str] = Field(default_factory=dict)
     title_ids: list[str] = Field(default_factory=list, max_length=200)
@@ -136,6 +137,17 @@ class Request(Model):
             raise ValueError("native requires stable title IDs only")
         if self.operation == "titles" and (query.recent or self.title_ids):
             raise ValueError("title discovery requires text or IDs")
+        if self.operation == "assignments" and (
+            not self.title_ids
+            or self.params != {"t": "search"}
+            or self.offset
+            or self.limit != 500
+            or self.coordinate_namespace != "tvdb"
+            or self.offer_hosts
+            or self.languages
+            != ([] if self.provider == "filmo.to" else sorted(identity.LANGUAGES))
+        ):
+            raise ValueError("assignments require stable title IDs only")
         if self.operation == "recent" and (
             not query.recent or self.title_ids or self.limit > 100
         ):
@@ -305,6 +317,16 @@ class Response(Model):
     mapping: Literal["resolved", "partial", "unresolved"]
     rows: list[Row] = Field(max_length=500)
     titles: list[Title] = Field(default_factory=list, max_length=200)
+    assignments: list[EpisodeMap] | None = Field(
+        default=None, max_length=EPISODE_ASSIGNMENT_LIMIT
+    )
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        body = handler(self)
+        if self.assignments is None:
+            body.pop("assignments", None)
+        return body
 
     @field_validator("version", mode="before")
     @classmethod
@@ -323,16 +345,43 @@ class Response(Model):
             or self.offset != request.offset
         ):
             raise ValueError("response context mismatch")
-        if request.operation == "titles":
-            if self.rows or self.total != len(self.titles):
-                raise ValueError("invalid candidates")
-        elif len(self.rows) != min(request.limit, max(0, self.total - self.offset)):
-            raise ValueError("response page mismatch")
         if any(title.provider != self.provider for title in self.titles):
             raise ValueError("title provider mismatch")
         titles = {title.title_id: title for title in self.titles}
         if len(titles) != len(self.titles):
             raise ValueError("duplicate titles")
+        if request.operation == "assignments":
+            if (
+                self.assignments is None
+                or self.rows
+                or self.total != len(self.assignments)
+                or self.mapping != "resolved"
+                or titles.keys() != set(request.title_ids)
+            ):
+                raise ValueError("invalid assignments")
+            mapping_ids = {
+                mapping.mapping_id
+                for title in titles.values()
+                for mapping in title.mappings
+                if mapping.namespace in {"tvdb", "tmdb-tv"}
+            }
+            entities = {(item.mapping_id, item.entity_id) for item in self.assignments}
+            coords = {
+                (item.mapping_id, item.season, item.episode)
+                for item in self.assignments
+            }
+            if any(item.mapping_id not in mapping_ids for item in self.assignments):
+                raise ValueError("unknown assignment mapping")
+            if len(entities) != self.total or len(coords) != self.total:
+                raise ValueError("duplicate assignment")
+            return
+        if self.assignments is not None:
+            raise ValueError("unexpected assignments")
+        if request.operation == "titles":
+            if self.rows or self.total != len(self.titles):
+                raise ValueError("invalid candidates")
+        elif len(self.rows) != min(request.limit, max(0, self.total - self.offset)):
+            raise ValueError("response page mismatch")
         included_entities = set(request.include_entities)
         entities = {}
         seen = set()

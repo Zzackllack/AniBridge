@@ -12,8 +12,10 @@ from contextlib import closing
 import httpx
 import pytest
 from catalog_core import artifact, fixtures, identity, magnet, schema
-from catalog_core.query_client import Cache, Client
+from catalog_core.query_client import Cache, Client, Unavailable
 
+from app.catalog import operator
+from app.catalog.config import Config
 from app.catalog.jobs import Jobs
 from app.catalog.overrides import fingerprint
 from app.catalog.query_local import Search
@@ -484,6 +486,137 @@ def test_recent_uses_published_id_if_local_target_moves_to_an_older_title(tmp_pa
             assert {row["external_id"] for row in rows} == {"123"}
             assert {(row["season"], row["episode"]) for row in rows} == {(0, 1)}
             assert client.requests == 2
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("has_old_release", [True, False])
+def test_episode_assignment_conflict_outside_a_release_page(
+    tmp_path, has_old_release, monkeypatch
+):
+    client, search, database, root = setup(tmp_path)
+    insert_override(database, root, "episode", ("123", 0, 2))
+    path = "/anime/stream/example/staffel-1/episode-3"
+    provider = "aniworld.to"
+    owner = identity.entity_id(provider, path)
+    metadata = json.loads((root / "current.json").read_text())
+    with closing(sqlite3.connect(root / "fixture.sqlite")) as db, db:
+        title_id, mapping_id = db.execute(
+            "SELECT title_id,mapping_id FROM canonical_title"
+        ).fetchone()
+        db.execute(
+            "INSERT INTO entity VALUES(?,?,?,?,?,?,?,?,?)",
+            (owner, title_id, path, "episode", 1, 3, "Third", path, NOW),
+        )
+        db.execute(
+            "INSERT INTO canonical_episode VALUES(?,?,?,?,?,?,?)",
+            (mapping_id, owner, 0, 2, None, "reviewed", NOW),
+        )
+        if has_old_release:
+            db.execute(
+                "INSERT INTO release VALUES(?,?,?,?,?)",
+                (
+                    identity.release_id(provider, owner, "en-sub"),
+                    owner,
+                    "en-sub",
+                    NOW - 31 * 86400,
+                    NOW,
+                ),
+            )
+            metadata["counts"]["release"] += 1
+    metadata["counts"]["entity"] += 1
+    metadata["counts"]["canonical_episode"] += 1
+    publish_fixture(root, metadata)
+
+    async def run():
+        try:
+            rows, total, _ = await search.search({"t": "tvsearch"}, now=NOW)
+            assert len(rows) == total == 4
+            assert {(row["native_episode"], row["episode"]) for row in rows} == {(2, 1)}
+            rows, total, _ = await search.search(
+                {"t": "tvsearch", "tvdbid": "123", "season": "0", "ep": "2"},
+                now=NOW,
+                languages={provider: {"de-dub"}},
+            )
+            assert not rows and total == 0
+            if not has_old_release:
+                # The correction CLI must reject the same conflict before its
+                # local validation reads the release-only batch.
+                with closing(sqlite3.connect(database)) as db, db:
+                    correction = json.loads(
+                        db.execute("SELECT body FROM catalog_override").fetchone()[0]
+                    )
+                    correction.pop("fingerprint")
+                    db.execute("DELETE FROM catalog_override")
+                config = Config(
+                    "query", "http://127.0.0.1", "synthetic", api_token=TOKEN
+                )
+                monkeypatch.setattr(
+                    operator, "Client", lambda *_args, **_kwargs: client
+                )
+                with pytest.raises(
+                    ValueError, match="assignment belongs to another episode"
+                ):
+                    await operator.apply(config, database, tmp_path, correction)
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+
+def test_missing_assignment_support_fails_closed_only_for_affected_search(tmp_path):
+    client, search, database, root = setup(tmp_path)
+    insert_override(database, root, "episode", ("123", 0, 2))
+    worker = create_app(root, TOKEN, now=NOW)
+    requests = []
+
+    async def old_worker(scope, receive, send):
+        message = await receive()
+        body = json.loads(message.get("body", b"{}"))
+        requests.append(body)
+        if body["operation"] == "assignments":
+            # The old request parser rejects operations outside its v1 enum.
+            await send({"type": "http.response.start", "status": 400, "headers": []})
+            await send({"type": "http.response.body", "body": b"{}"})
+            return
+
+        async def replay():
+            nonlocal message
+            first = message
+            if first is not None:
+                message = None
+                return first
+            return await receive()
+
+        await worker(scope, replay, send)
+
+    async def run():
+        await client.close()
+        client.http = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=old_worker),
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        try:
+            with pytest.raises(Unavailable, match="http_400"):
+                await search.search({"t": "tvsearch"}, now=NOW)
+            assert [request["operation"] for request in requests] == [
+                "recent",
+                "titles",
+                "assignments",
+            ]
+            assignments = requests[-1]
+            assert assignments["params"] == {"t": "search"}
+            assert len(assignments["title_ids"]) == 1
+            assert (
+                not {"include_entities", "coordinate_namespace", "season", "episode"}
+                & assignments.keys()
+            )
+            with closing(sqlite3.connect(database)) as db, db:
+                db.execute("DELETE FROM catalog_override")
+            rows, total, _ = await search.search({"t": "tvsearch"}, now=NOW)
+            assert len(rows) == total == 4
         finally:
             await client.close()
 

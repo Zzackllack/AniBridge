@@ -11,7 +11,9 @@ from pathlib import Path
 from catalog_core import query, schema
 from catalog_core.json_codec import ContractError, require
 from catalog_core.protocol import (
+    EPISODE_ASSIGNMENT_LIMIT,
     TITLE_ALIAS_LIMIT,
+    EpisodeMap,
     Request,
     Response,
     Row,
@@ -48,7 +50,12 @@ class ReadStore:
 
 
 def titles(
-    db: sqlite3.Connection, ids: set[str], provider: str, *, text: str = ""
+    db: sqlite3.Connection,
+    ids: set[str],
+    provider: str,
+    *,
+    text: str = "",
+    include_aliases: bool = True,
 ) -> list[Title]:
     if not ids:
         return []
@@ -66,17 +73,18 @@ def titles(
     # One grouped query replaces two lookups per title (400 round trips for a
     # 200-title discovery page). Keep a matching alias inside the protocol cap
     # so the client can apply the same text filter after local corrections.
-    alias_order = "(search_key LIKE ?) DESC,search_key" if text else "search_key"
-    alias_params = (text + "%", *values) if text else tuple(values)
-    for title_id, alias in db.execute(
-        "SELECT title_id,display_alias FROM ("
-        "SELECT title_id,display_alias,row_number() OVER "
-        f"(PARTITION BY title_id ORDER BY {alias_order}) AS rank "
-        f"FROM alias WHERE title_id IN ({placeholders})"
-        ") WHERE rank<=? ORDER BY title_id,rank",
-        (*alias_params, TITLE_ALIAS_LIMIT),
-    ):
-        aliases[title_id].append(alias)
+    if include_aliases:
+        alias_order = "(search_key LIKE ?) DESC,search_key" if text else "search_key"
+        alias_params = (text + "%", *values) if text else tuple(values)
+        for title_id, alias in db.execute(
+            "SELECT title_id,display_alias FROM ("
+            "SELECT title_id,display_alias,row_number() OVER "
+            f"(PARTITION BY title_id ORDER BY {alias_order}) AS rank "
+            f"FROM alias WHERE title_id IN ({placeholders})"
+            ") WHERE rank<=? ORDER BY title_id,rank",
+            (*alias_params, TITLE_ALIAS_LIMIT),
+        ):
+            aliases[title_id].append(alias)
     mappings: dict[str, list[dict]] = defaultdict(list)
     for mapping in db.execute(
         f"SELECT * FROM canonical_title WHERE title_id IN ({placeholders}) ORDER BY title_id",
@@ -92,6 +100,23 @@ def titles(
         )
         for row in rows
     ]
+
+
+def episode_assignments(
+    db: sqlite3.Connection, titles: list[Title]
+) -> list[EpisodeMap]:
+    mapping_ids = [mapping.mapping_id for title in titles for mapping in title.mappings]
+    if not mapping_ids:
+        return []
+    placeholders = ",".join("?" for _ in mapping_ids)
+    # A release can be absent or withdrawn without deleting its assignment.
+    rows = db.execute(
+        f"SELECT * FROM canonical_episode WHERE mapping_id IN ({placeholders}) LIMIT ?",
+        (*mapping_ids, EPISODE_ASSIGNMENT_LIMIT + 1),
+    ).fetchall()
+    require(len(rows) <= EPISODE_ASSIGNMENT_LIMIT, "query_too_broad")
+    rows.sort(key=lambda row: (row["mapping_id"], row["season"], row["episode"]))
+    return [EpisodeMap(**dict(row)) for row in rows]
 
 
 def execute(
@@ -114,7 +139,14 @@ def execute(
             db.set_progress_handler(interrupted, 1000)
             parsed = query.parse(request.params)
             rows, total, headers = [], 0, {}
-            if request.operation == "titles":
+            assignments = None
+            if request.operation == "assignments":
+                title_rows = titles(
+                    db, set(request.title_ids), request.provider, include_aliases=False
+                )
+                assignments = episode_assignments(db, title_rows)
+                total = len(assignments)
+            elif request.operation == "titles":
                 selected = (
                     set(query.candidates(db, parsed.text)) if parsed.text else set()
                 )
@@ -241,6 +273,7 @@ def execute(
                 mapping=headers.get("X-AniBridge-Mapping", "resolved"),
                 rows=records,
                 titles=title_rows,
+                assignments=assignments,
             )
             response.check_request(request, metadata["source_id"])
             return response

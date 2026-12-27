@@ -9,7 +9,7 @@ import httpx
 import pytest
 from catalog_core import identity
 from catalog_core.protocol import Request
-from catalog_core.query_client import Cache, Client, Unavailable
+from catalog_core.query_client import Cache, Client, QueryTooBroad, Unavailable
 
 from catalog_worker.aniworld import Link, Page
 from catalog_worker.config import LIMITS, Config
@@ -128,6 +128,64 @@ def test_native_identity_and_outage_coalescing(tmp_path):
         await offline.close()
 
     try:
+        asyncio.run(run())
+    finally:
+        state.close()
+
+
+def test_assignments_include_entities_without_releases_under_a_hard_cap(
+    tmp_path, monkeypatch
+):
+    from catalog_worker import query_reader
+
+    state, config = seed(tmp_path)
+    title_id, mapping_id = state.db.execute(
+        "SELECT title_id,mapping_id FROM canonical_title"
+    ).fetchone()
+    path = "/anime/stream/example/staffel-1/episode-3"
+    entity_id = identity.entity_id("aniworld.to", path)
+    with state.db:
+        state.db.execute(
+            "INSERT INTO entity VALUES(?,?,?,?,?,?,?,?,?)",
+            (entity_id, title_id, path, "episode", 1, 3, "Third", path, NOW),
+        )
+        state.db.execute(
+            "INSERT INTO canonical_episode VALUES(?,?,?,?,?,?,?)",
+            (mapping_id, entity_id, 0, 2, None, "reviewed", NOW),
+        )
+    try:
+        publish(config, state, NOW, full=True)
+        worker = create_app(config.output_dir, TOKEN, now=NOW)
+        assignments = Request(
+            operation="assignments", params={"t": "search"}, title_ids=[title_id]
+        )
+
+        async def run():
+            client = Client(
+                "http://127.0.0.1",
+                "synthetic",
+                TOKEN,
+                Cache(tmp_path / "cache"),
+                transport=httpx.ASGITransport(app=worker),
+            )
+            try:
+                batch = (await client.fetch(assignments)).response
+                assert batch.total == 2 and not batch.rows
+                assert {item.episode: item.entity_id for item in batch.assignments}[
+                    2
+                ] == entity_id
+                native = assignments.model_copy(update={"operation": "native"})
+                releases = (await client.fetch(native)).response
+                assert all(row.entity_id != entity_id for row in releases.rows)
+                assert releases.snapshot_digest == batch.snapshot_digest
+
+                monkeypatch.setattr(query_reader, "EPISODE_ASSIGNMENT_LIMIT", 1)
+                client.cache.clear()
+                with pytest.raises(QueryTooBroad, match="query_too_broad"):
+                    await client.fetch(assignments)
+            finally:
+                await client.close()
+
         asyncio.run(run())
     finally:
         state.close()

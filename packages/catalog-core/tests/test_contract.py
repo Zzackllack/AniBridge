@@ -402,6 +402,75 @@ def test_native_response_requires_coordinates_for_discovered_episode(tmp_path):
         response.check_request(request, "synthetic")
 
 
+def test_assignment_response_has_explicit_complete_evidence(tmp_path):
+    native_request, native, row, title = native_fixture_response(tmp_path)
+    assert "assignments" not in native.model_dump()
+    request = Request(
+        operation="assignments", params={"t": "search"}, title_ids=[title.title_id]
+    )
+    response = native.model_copy(
+        update={
+            "query_digest": request_digest(request),
+            "rows": [],
+            "assignments": row.mappings,
+        }
+    )
+    response.check_request(request, "synthetic")
+    empty = response.model_copy(update={"total": 0, "assignments": []})
+    empty.check_request(request, "synthetic")
+    assert empty.model_dump()["assignments"] == []
+
+    for update in (
+        {"assignments": None},
+        {"total": 2},
+        {"titles": []},
+        {"rows": [row]},
+        {"mapping": "partial"},
+    ):
+        with pytest.raises(ValueError, match="invalid assignments"):
+            response.model_copy(update=update).check_request(request, "synthetic")
+
+    with pytest.raises(ValueError, match="unexpected assignments"):
+        native.model_copy(update={"assignments": []}).check_request(
+            native_request, "synthetic"
+        )
+
+
+def test_assignment_response_rejects_duplicate_and_unlinked_maps(tmp_path):
+    _, native, row, title = native_fixture_response(tmp_path)
+    request = Request(
+        operation="assignments", params={"t": "search"}, title_ids=[title.title_id]
+    )
+    assignment = row.mappings[0]
+    response = native.model_copy(
+        update={"query_digest": request_digest(request), "rows": []}
+    )
+    duplicate = assignment.model_copy(update={"entity_id": "a" * 64})
+    with pytest.raises(ValueError, match="duplicate assignment"):
+        response.model_copy(
+            update={"total": 2, "assignments": [assignment, duplicate]}
+        ).check_request(request, "synthetic")
+    unlinked = assignment.model_copy(update={"mapping_id": "0" * 64})
+    with pytest.raises(ValueError, match="unknown assignment mapping"):
+        response.model_copy(update={"assignments": [unlinked]}).check_request(
+            request, "synthetic"
+        )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"offset": 1}, {"limit": 100}, {"params": {"t": "search", "cat": "5070"}}],
+)
+def test_assignment_requests_disallow_filters_and_paging(options):
+    fields = {
+        "operation": "assignments",
+        "params": {"t": "search"},
+        "title_ids": ["0" * 64],
+    }
+    with pytest.raises(ValueError, match="assignments require stable title IDs only"):
+        Request.model_validate({**fields, **options})
+
+
 @pytest.mark.parametrize(
     ("model", "field", "value"),
     [
