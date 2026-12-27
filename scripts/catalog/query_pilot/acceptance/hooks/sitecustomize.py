@@ -6,6 +6,7 @@ resolve(), transfer(), SubprocessExecutor, job children, outcomes or DB writes.
 """
 
 import json
+import os
 import sys
 import time
 from collections.abc import Iterator
@@ -15,6 +16,7 @@ from urllib.parse import urlsplit
 import httpx
 from app.core.downloader import provider_policy
 
+EVENTS = Path("/data/acceptance-http-events.jsonl")
 MEDIA = Path("/generated/generated.mp4")
 URLS = {
     **{
@@ -47,8 +49,7 @@ def validate(url: str, **kwargs: object) -> tuple[str, int, str]:
 
 def event(stage: str, request_path: str) -> None:
     # Short records, no query, address, token or signed URL logging.
-    path = Path("/data/acceptance-http-events.jsonl")
-    with path.open("a") as stream:
+    with EVENTS.open("a") as stream:
         stream.write(
             json.dumps(
                 {

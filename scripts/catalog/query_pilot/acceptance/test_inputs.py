@@ -1,6 +1,7 @@
 """Check generated I/O with real resolver/transfer; not client import proof."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 
@@ -31,8 +32,7 @@ def test_fixture_streams_through_resolver_and_transfer(
         fixture.MEDIA = tmp_path / "generated.mp4"
         body = b"generated streaming boundary bytes" * 10000
         fixture.MEDIA.write_bytes(body)
-        events = []
-        fixture.event = lambda stage, path: events.append((stage, path))
+        fixture.EVENTS = tmp_path / "events.jsonl"
         prefix = "/serie" if provider == "s.to" else "/anime/stream"
         suffix = f"/generated-client-fixture/staffel-1/episode-{episode}"
         monkeypatch.setattr(media_transport, "_validate_request_url", fixture.validate)
@@ -56,8 +56,12 @@ def test_fixture_streams_through_resolver_and_transfer(
         assert media.host == "Vidoza"
         tracks = transfer(media.url, tmp_path / "tracks", lambda update: None)
         assert len(tracks) == 1 and tracks[0].read_bytes() == body
-        assert {stage for stage, _ in events} == {"provider", "player", "media"}
-        assert ("provider", prefix.removesuffix("/stream") + suffix) in events
+        events = [json.loads(line) for line in fixture.EVENTS.read_text().splitlines()]
+        assert all(event["pid"] == os.getpid() for event in events)
+        # Resolution can probe the same media before the transfer starts.
+        assert [event["input"] for event in events[:2]] == ["provider", "player"]
+        assert {event["input"] for event in events[2:]} == {"media"}
+        assert events[0]["path"] == prefix.removesuffix("/stream") + suffix
         with pytest.raises(ValueError, match="outside the generated"):
             fixture.validate("https://fixture.invalid/unlisted")
         assert os.environ.get("HOME") == home
