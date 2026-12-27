@@ -64,6 +64,15 @@ Metadata serving needs configuration and read catalogs/leases only; do not mount
 the private worker ledger into that service. Runtime worker images create
 worker-owned `/state` and `/read` and exclude development tools.
 
+The worker image builds a checksum-pinned SQLite amalgamation in a separate
+stage. Collector and publisher connections can write the same WAL. Keep the
+[WAL-reset fix](https://sqlite.org/wal.html#walreset), thread safety and URI
+support for the attached ledger. On update, verify the upstream archive's
+SHA3-256 against the [download page](https://sqlite.org/download.html), refresh
+the URL, directory and BuildKit SHA256 together, and run publication and
+restore tests in the final image. Check Python's linked version there because
+subprocesses strip loader environment variables.
+
 Check an existing worker's explicit `bind_host` before upgrading: the hardened
 default is loopback, while older container configurations may omit the setting
 and depend on the former all-interface default. Review a private backend bind
