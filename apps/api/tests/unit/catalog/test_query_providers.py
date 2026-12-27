@@ -398,3 +398,67 @@ def test_rss_correction_limits_preserve_sibling_items(tmp_path, monkeypatch, ove
         await client.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("match_count", [200, 201])
+def test_conflicting_title_is_evidence_not_a_native_candidate(tmp_path, match_count):
+    from types import SimpleNamespace
+
+    import httpx
+    from fastapi import FastAPI
+    from app.catalog.http import router
+
+    client, _, database, root = setup(tmp_path)
+    insert_override(database, root, "title", ("999", None, None))
+    # The fixture already contains one matching Example series.
+    with closing(sqlite3.connect(root / "fixture.sqlite")) as db, db:
+        for index in range(match_count):
+            name = f"Example {index}" if index else "Unrelated"
+            slug = f"other-{index}"
+            path = f"/anime/stream/{slug}"
+            tid = identity.title_id("aniworld.to", path)
+            db.execute(
+                "INSERT INTO title VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    tid,
+                    path,
+                    slug,
+                    name,
+                    name.lower(),
+                    "series",
+                    2000,
+                    path,
+                    NOW,
+                    "complete",
+                ),
+            )
+            if not index:
+                mid = identity.mapping_id("aniworld.to", tid, "tvdb", "999")
+                db.execute(
+                    "INSERT INTO canonical_title VALUES(?,?,?,?,?,?,?)",
+                    (mid, tid, "tvdb", "999", "synthetic-v1", "reviewed", NOW),
+                )
+    publish_fixture(root, json.loads((root / "current.json").read_text()))
+    _, metadata, _, _ = fixtures.build(root / "s.to", provider="s.to", now=NOW)
+    publish_fixture(root / "s.to", metadata)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.catalog = SimpleNamespace(
+        search=ProviderSearch(client, database, tmp_path, ("aniworld.to", "s.to"))
+    )
+
+    async def run():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://local"
+        ) as http:
+            result = await http.get("/torznab/api?t=tvsearch&q=Example")
+            if match_count == 201:
+                assert result.status_code == 400
+            else:
+                assert result.status_code == 200
+                assert "X-AniBridge-Catalog-Partial" not in result.headers
+                assert b' name="tvdbid" value="123"' in result.content
+                assert b' name="tvdbid" value="999"' not in result.content
+        await client.close()
+
+    asyncio.run(run())

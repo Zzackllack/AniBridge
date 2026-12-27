@@ -317,12 +317,13 @@ class Search:
                 == body["target"]["external_id"]
             ):
                 selected.add(body["title_id"])
-        assignments = await self.assignment_titles(
+        if len(selected) > 200:
+            raise Unavailable("correction_limit")
+        # A different owner of a corrected ID can invalidate the correction.
+        # Keep its metadata in results, but never expand its unrelated releases.
+        await self.assignment_titles(
             parsed, [body for body in bodies if body["title_id"] in selected], results
         )
-        for response in assignments:
-            selected.update(title.title_id for title in response.titles)
-        require(len(selected) <= 200, "query_too_broad")
         return selected
 
     async def assignment_titles(
