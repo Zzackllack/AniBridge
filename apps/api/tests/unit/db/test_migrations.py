@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+import pytest
 from sqlalchemy import inspect
 
 
@@ -75,6 +77,63 @@ def test_apply_migrations_legacy_db(tmp_path, monkeypatch):
     tables = set(inspector.get_table_names())
     assert "alembic_version" in tables
     assert _get_version(models) == HEAD_REVISION
+
+
+@pytest.mark.parametrize("empty_version_table", [False, True])
+def test_upgrade_v2_before_strm_table(tmp_path, monkeypatch, empty_version_table):
+    import sqlite3
+    from contextlib import closing
+
+    models = _load_db(tmp_path, monkeypatch)
+    # v2.0 and v2.1 created these three site-aware tables directly with SQLModel.
+    metadata = models.ModelBase.metadata
+    metadata.create_all(
+        models.engine,
+        tables=[
+            metadata.tables[name]
+            for name in ("job", "clienttask", "episodeavailability")
+        ],
+    )
+    with models.engine.begin() as db:
+        if empty_version_table:
+            db.exec_driver_sql(
+                "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"
+            )
+        db.exec_driver_sql(
+            "INSERT INTO episodeavailability(slug,season,episode,language,site,available,checked_at) "
+            "VALUES ('legacy',1,1,'German Dub','s.to',1,'2026-01-01')"
+        )
+
+    models.apply_migrations()
+    assert _get_version(models) == HEAD_REVISION
+    assert inspect(models.engine).has_table("strmurlmapping")
+    with models.engine.connect() as db:
+        assert db.exec_driver_sql(
+            "SELECT slug,site FROM episodeavailability"
+        ).fetchall() == [
+            ("legacy", "s.to"),
+        ]
+    backup = tmp_path / "data/anibridge_jobs.db.pre-catalog-v3.backup"
+    with closing(sqlite3.connect(backup)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert db.execute("SELECT slug,site FROM episodeavailability").fetchall() == [
+            ("legacy", "s.to"),
+        ]
+        assert (
+            db.execute(
+                "SELECT name FROM sqlite_schema WHERE name='strmurlmapping'"
+            ).fetchone()
+            is None
+        )
+        assert (
+            bool(
+                db.execute(
+                    "SELECT name FROM sqlite_schema WHERE name='alembic_version'"
+                ).fetchone()
+            )
+            is empty_version_table
+        )
+    models.dispose_engine()
 
 
 def test_apply_migrations_empty_version_table(tmp_path, monkeypatch):

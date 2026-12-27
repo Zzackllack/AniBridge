@@ -9,10 +9,12 @@ from pathlib import Path
 from catalog_core.files import fsync_directory
 
 HEAD = "20261003_0008"
+SITE_KEY_REVISION = "20260203_0002"
+STRM_REVISION = "20260204_0003"
 REVISIONS = {
     "20260203_0001",
-    "20260203_0002",
-    "20260204_0003",
+    SITE_KEY_REVISION,
+    STRM_REVISION,
     "20260927_0004",
     "20260928_0005",
     "20260929_0006",
@@ -91,6 +93,12 @@ ADDITIONS = {
 }
 
 
+def _unversioned_revision(tables: set[str]) -> str:
+    # v2.0 and v2.1 created the site-aware schema without an Alembic stamp.
+    # v2.2+ can also have an unversioned database when migrations are disabled.
+    return STRM_REVISION if "strmurlmapping" in tables else SITE_KEY_REVISION
+
+
 def verify_backup(filename: Path) -> None:
     """Refuse an unusable retained backup instead of silently replacing it."""
     if filename.is_symlink() or not filename.is_file():
@@ -119,8 +127,12 @@ def verify_backup(filename: Path) -> None:
                 raise RuntimeError(
                     "Retained migration backup has an unsupported revision"
                 )
+            data = tables - {"alembic_version"}
             expected = set(BASE)
-            if revision in ("20260203_0001", "20260203_0002"):
+            if (revision or _unversioned_revision(data)) in (
+                "20260203_0001",
+                SITE_KEY_REVISION,
+            ):
                 expected.remove("strmurlmapping")
             if revision in (
                 "20260927_0004",
@@ -132,7 +144,7 @@ def verify_backup(filename: Path) -> None:
                 expected |= ADDITIONS
             if revision in ("20260928_0005", "20260929_0006", "20260930_0007", HEAD):
                 expected |= {"catalog_control", "catalog_update"}
-            if tables - {"alembic_version"} != expected:
+            if data != expected:
                 raise RuntimeError(
                     "Retained migration backup has an unsupported schema"
                 )
@@ -140,10 +152,10 @@ def verify_backup(filename: Path) -> None:
         raise RuntimeError("Retained migration backup cannot be read") from None
 
 
-def backup_before_upgrade(filename: Path) -> None:
-    """Inspect read-only first. Backups are never replaced or removed automatically."""
+def backup_before_upgrade(filename: Path) -> str | None:
+    """Validate state and retain a backup before returning any required legacy stamp."""
     if not filename.exists() or filename.stat().st_size == 0:
-        return
+        return None
     source = sqlite3.connect(filename.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         objects = source.execute(
@@ -162,9 +174,10 @@ def backup_before_upgrade(filename: Path) -> None:
         revision = versions[0][0] if versions else None
         data = tables - {"alembic_version"}
         if not data:
-            return
+            return None
+        legacy_stamp = _unversioned_revision(data) if revision is None else None
         expected = set(BASE)
-        if revision in ("20260203_0001", "20260203_0002"):
+        if (revision or legacy_stamp) in ("20260203_0001", SITE_KEY_REVISION):
             expected.remove("strmurlmapping")
         if revision in (
             "20260927_0004",
@@ -266,11 +279,11 @@ def backup_before_upgrade(filename: Path) -> None:
                 ):
                     raise RuntimeError("Unsupported catalog private table contract")
             if revision == HEAD:
-                return
+                return None
         backup = filename.with_name(filename.name + ".pre-catalog-v3.backup")
         if backup.exists():
             verify_backup(backup)
-            return
+            return legacy_stamp
         descriptor, name = tempfile.mkstemp(
             prefix=".catalog-backup-", dir=backup.parent
         )
@@ -291,5 +304,6 @@ def backup_before_upgrade(filename: Path) -> None:
             fsync_directory(backup.parent)
         finally:
             temporary.unlink(missing_ok=True)
+        return legacy_stamp
     finally:
         source.close()

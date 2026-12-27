@@ -175,12 +175,6 @@ engine = create_engine(
 )
 logger.debug("SQLModel engine created.")
 
-# Last released schema that predates the private catalog migration. An
-# unversioned database is stamped here only after preflight has validated its
-# exact table/column contract; older 0001/0002 layouts are rejected instead of
-# silently skipping their upgrade SQL.
-LEGACY_SCHEMA_REVISION = "20260204_0003"
-
 
 def _get_alembic_config() -> "Config":
     from pathlib import Path
@@ -224,48 +218,16 @@ def _apply_migrations() -> None:
     that predate Alembic versioning.
     """
     from alembic import command
-    from sqlalchemy import inspect
 
     logger.debug("Applying DB migrations.")
     try:
         from app.db.preflight import backup_before_upgrade
 
-        backup_before_upgrade(DATA_DIR / "anibridge_jobs.db")
+        legacy_stamp = backup_before_upgrade(DATA_DIR / "anibridge_jobs.db")
         config = _get_alembic_config()
-        inspector = inspect(engine)
-        tables = set(inspector.get_table_names())
-        has_version = "alembic_version" in tables
-        data_tables = tables - {"alembic_version"}
-
-        if not has_version:
-            if not tables:
-                command.upgrade(config, "head")
-                logger.success("Database created via Alembic migrations.")
-                return
-
-            logger.info("Legacy database detected; stamping base revision.")
-            # Preflight recognizes the exact unversioned mainline model schema,
-            # which already includes site keys and STRM mappings (0003).
-            command.stamp(config, LEGACY_SCHEMA_REVISION)
-        else:
-            with engine.begin() as conn:
-                rows = conn.exec_driver_sql(
-                    "SELECT version_num FROM alembic_version"
-                ).fetchall()
-            versions = [row[0] for row in rows if row and row[0]]
-            if not versions:
-                if data_tables:
-                    logger.info(
-                        "Alembic version table is empty; stamping base revision "
-                        "for legacy database."
-                    )
-                    command.stamp(config, LEGACY_SCHEMA_REVISION)
-                else:
-                    logger.info(
-                        "Alembic version table is empty with no data tables; "
-                        "treating as fresh database."
-                    )
-
+        if legacy_stamp is not None:
+            logger.info("Stamping validated legacy database at {}.", legacy_stamp)
+            command.stamp(config, legacy_stamp)
         command.upgrade(config, "head")
         logger.success("Database migrations complete.")
     except Exception as e:
