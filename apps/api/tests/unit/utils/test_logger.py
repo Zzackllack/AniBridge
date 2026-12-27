@@ -131,3 +131,57 @@ def test_secret_mask_is_safe_for_short_and_non_string_values():
     assert _mask_env_value("QBIT_PASSWORD", "") == ""
     assert _mask_env_value("ORDINARY_SETTING", 12345) == 12345
     assert _mask_env_value("ORDINARY_SETTING", "visible") == "visible"
+
+
+def test_uvicorn_access_log_omits_request_credentials(tmp_path):
+    program = """
+import logging
+from app.utils.logger import config
+
+config()
+log = logging.getLogger('uvicorn.access')
+for path in ('/strm/proxy/private-filename.ts?u=upstream-secret&sig=stream-secret',
+             '/strm/stream?apikey=apikey-secret', '/health?probe=probe-secret'):
+    log.info('%s - "%s %s HTTP/%s" %d', '127.0.0.1:123', 'GET', path, '1.1', 200)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        capture_output=True,
+        check=True,
+        env={**os.environ, "LOG_LEVEL": "INFO"},
+        text=True,
+        timeout=10,
+    )
+    for path in ("/strm/proxy", "/strm/stream", "/health"):
+        assert f"GET {path} HTTP/1.1" in result.stdout
+    assert "private-filename" not in result.stdout
+    assert "-secret" not in result.stdout
+
+
+def test_megakino_resolver_log_omits_signed_direct_url(monkeypatch):
+    from app.core.strm_proxy import resolver
+    from app.core.strm_proxy.types import StrmIdentity
+    from loguru import logger
+
+    class Client:
+        def resolve_direct_url(self, *, slug, preferred_host):
+            return "https://cdn.example/master.m3u8?token=direct-secret", "VOE"
+
+    monkeypatch.setattr(resolver, "get_default_client", lambda: Client())
+    messages = []
+    sink = logger.add(messages.append, level="TRACE")
+    try:
+        url, provider = resolver.resolve_direct_url(
+            StrmIdentity(
+                site="megakino.to",
+                slug="show",
+                season=1,
+                episode=1,
+                language="German Dub",
+            )
+        )
+    finally:
+        logger.remove(sink)
+    assert url == "https://cdn.example/master.m3u8?token=direct-secret"
+    assert provider == "VOE"
+    assert "direct-secret" not in "".join(messages)

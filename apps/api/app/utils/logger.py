@@ -10,6 +10,18 @@ import logging
 _STDLIB_LOGGING_CONFIGURED = False
 
 
+def _access_message(record: logging.LogRecord) -> str:
+    # Uvicorn includes the query string in its request target. STRM proxy
+    # resource names can also contain a credential from the upstream URL.
+    if isinstance(record.args, tuple) and len(record.args) == 5:
+        client, method, target, version, status = record.args
+        path = str(target).partition("?")[0]
+        if path.startswith("/strm/proxy/"):
+            path = "/strm/proxy"
+        return f'{client} - "{method} {path} HTTP/{version}" {status}'
+    return "HTTP access event"
+
+
 def config():
     """
     Configure the global Loguru logger and integrate Python's standard logging into Loguru.
@@ -57,9 +69,12 @@ def config():
                 while frame and frame.f_code.co_filename == logging.__file__:
                     frame = frame.f_back
                     depth += 1
-                logger.opt(depth=depth, exception=record.exc_info).log(
-                    level, record.getMessage()
+                message = (
+                    _access_message(record)
+                    if record.name == "uvicorn.access"
+                    else record.getMessage()
                 )
+                logger.opt(depth=depth, exception=record.exc_info).log(level, message)
 
         intercept_handler = _InterceptHandler()
         logging.basicConfig(

@@ -1,4 +1,5 @@
 from app.core.strm_proxy.hls import rewrite_hls_playlist
+from loguru import logger
 
 
 def test_rewrite_hls_master_playlist():
@@ -65,3 +66,22 @@ def test_rewrite_hls_media_playlist_with_key_and_map():
     assert 'URI="proxy://https://keys.example.com/key.bin"' in rewritten
     assert "proxy://https://origin.example/media/segment001.m4s" in rewritten
     assert "proxy://https://origin.example/media/segment002.m4s" in rewritten
+
+
+def test_playlist_rewrite_preserves_signed_urls_without_logging_them():
+    base = "https://cdn.example/master.m3u8?token=base-secret"
+    playlist = '#EXTM3U\n#EXT-X-KEY:URI="key.bin?token=key-secret"\nvideo.ts?token=segment-secret\n'
+    messages = []
+    sink = logger.add(messages.append, level="TRACE")
+    try:
+        rewritten = rewrite_hls_playlist(playlist, base_url=base, rewrite_url=str)
+    finally:
+        logger.remove(sink)
+
+    assert "https://cdn.example/key.bin?token=key-secret" in rewritten
+    assert "https://cdn.example/video.ts?token=segment-secret" in rewritten
+    output = "".join(messages)
+    assert "Rewrote HLS playlist" in output
+    assert not any(
+        secret in output for secret in ("base-secret", "key-secret", "segment-secret")
+    )

@@ -9,7 +9,6 @@ from app.api.torznab import router as torznab_router
 from app.api.qbittorrent import router as qbittorrent_router
 from app.api.qbittorrent.security import QbitAuth, install as install_qbit_auth
 from app.api.health import router as health_router
-from app.api.legacy_downloader import router as legacy_router
 from app.api.strm import router as strm_router
 from app.cli import run_server
 from app.cors import apply_cors_middleware
@@ -59,15 +58,17 @@ if CATALOG_CONFIG.mode == "query":
     app.include_router(query_qbit_router)
     app.include_router(query_strm_router)
 else:
+    from app.api.legacy_downloader import router as legacy_router
+
     app.include_router(torznab_router)
+    app.include_router(legacy_router)
 app.include_router(qbittorrent_router)
 if CATALOG_CONFIG.mode == "query":
-    # The legacy router still supplies auth/app/category/transfer endpoints,
-    # but its duplicated torrent routes must never win. Verify the intentional
-    # include order instead of relying on a future edit preserving it.
+    # The legacy qBittorrent shim still supplies auth/app/category/transfer
+    # endpoints, but its duplicated torrent routes must never win. Verify the
+    # intentional include order instead of relying on a future edit preserving it.
     assert_query_precedence(app.routes)
 app.include_router(health_router)
-app.include_router(legacy_router)
 app.include_router(strm_router)
 
 

@@ -61,12 +61,26 @@ if mode == 'query':
     def isolated_runtime(*args, **kwargs):
         return real_runtime(*args, **kwargs, executor=object(), transport=httpx.MockTransport(unavailable))
     runtime.Runtime = isolated_runtime
+else:
+    import app.api.legacy_downloader as legacy
+
+    def enqueue(payload):
+        assert payload['slug'] == 'fixture'
+        return 'legacy-fixture-job'
+
+    legacy.schedule_download = enqueue
 with TestClient(app) as client:
     assert client.get('/health').status_code == 200
+    enqueue = client.post('/downloader/download', json={'slug': 'fixture'})
     if mode == 'query':
+        assert enqueue.status_code == 404
+        assert client.get('/jobs/fixture').status_code == 404
+        assert client.delete('/jobs/fixture').status_code == 404
         assert app.state.catalog.config.token_file is None
         response = client.get('/torznab/api?t=search')
         assert response.status_code == 503
+    else:
+        assert enqueue.json() == {'job_id': 'legacy-fixture-job'}
 """
     result = subprocess.run(
         [sys.executable, "-c", program],

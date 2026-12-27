@@ -1,4 +1,5 @@
 import httpx
+import pytest
 from fastapi import FastAPI, Request, Response
 
 
@@ -141,3 +142,60 @@ def test_strm_proxy_forwards_range(client, monkeypatch):
     assert resp.status_code == 206
     assert resp.content == b"01234"
     assert resp.headers.get("Content-Range") == "bytes 0-4/10"
+
+
+@pytest.mark.parametrize("route", ["/strm/stream", "/strm/proxy"])
+@pytest.mark.parametrize("client_range", [None, "bytes=2-4"])
+def test_head_fallback_closes_probe_without_reading_media(
+    client, monkeypatch, route, client_range
+):
+    from app.api import strm
+
+    class Probe(httpx.AsyncByteStream):
+        closed = False
+
+        async def __aiter__(self):
+            pytest.fail("HEAD fallback tried to consume media")
+            yield b""
+
+        async def aclose(self):
+            self.closed = True
+
+    body = Probe()
+    url = "http://upstream/example.mp4"
+    calls = []
+
+    def upstream(request):
+        calls.append((request.method, request.headers.get("range")))
+        if request.method == "HEAD":
+            return httpx.Response(405)
+        headers = (
+            {"content-range": "bytes 2-4/5000000000", "content-length": "3"}
+            if client_range
+            else {"content-range": "bytes 0-0/5000000000", "content-length": "1"}
+        )
+        return httpx.Response(206, headers=headers, stream=body)
+
+    monkeypatch.setattr(
+        strm,
+        "_build_async_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(upstream)),
+    )
+    monkeypatch.setattr(strm, "resolve_direct_url", lambda _: (url, "VOE"))
+    params = (
+        {"u": url}
+        if route == "/strm/proxy"
+        else {"slug": "head-fallback", "s": "1", "e": "2", "lang": "German Dub"}
+    )
+    response = client.head(
+        route, params=params, headers={"Range": client_range} if client_range else {}
+    )
+
+    assert calls == [("HEAD", client_range), ("GET", client_range or "bytes=0-0")]
+    assert body.closed
+    assert response.content == b""
+    assert response.status_code == (206 if client_range else 200)
+    assert response.headers["content-length"] == ("3" if client_range else "5000000000")
+    assert response.headers.get("content-range") == (
+        "bytes 2-4/5000000000" if client_range else None
+    )
