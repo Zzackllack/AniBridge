@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from catalog_core import demand_channel
 from catalog_core.json_codec import require
 
 
@@ -18,6 +19,7 @@ class Config:
     token_file: Path | None = None
     allow_private_http: bool = False
     api_token: str = field(default="", repr=False)
+    demand_dir: Path | None = None
 
     def bearer_token(self) -> str:
         """Read mounted credentials when consumed; never include them in errors."""
@@ -43,6 +45,7 @@ def _query(
     token_file: str | None,
     allow_private_http: bool,
     api_token: str = "",
+    demand_dir: Path | None = None,
 ) -> Config:
     require(
         isinstance(source_id, str) and re.fullmatch(r"[a-z0-9._-]{1,64}", source_id),
@@ -87,6 +90,7 @@ def _query(
         Path(token_file) if token_file is not None else None,
         allow_private_http,
         api_token,
+        demand_dir,
     )
     config.bearer_token()
     return config
@@ -97,6 +101,7 @@ def from_env(environ: Mapping[str, str] | None = None) -> Config:
     env = os.environ if environ is None else environ
     names = (
         "CATALOG_MODE",
+        "CATALOG_DEMAND_DIR",
         "CATALOG_API_URL",
         "CATALOG_SOURCE_ID",
         "CATALOG_API_TOKEN",
@@ -134,4 +139,5 @@ def from_env(environ: Mapping[str, str] | None = None) -> Config:
         token_file or None,
         private_http in {"true", "1", "yes", "on"},
         token,
+        demand_channel.directory(env.get("CATALOG_DEMAND_DIR", "")),
     )

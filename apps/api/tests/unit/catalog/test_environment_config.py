@@ -185,3 +185,14 @@ def test_invalid_or_unreadable_token_file_errors_do_not_expose_details(
             )
         assert secret_content not in str(error.value)
         assert str(token_path) not in str(error.value)
+
+
+def test_priority_queue_requires_an_explicit_local_mount(tmp_path: Path) -> None:
+    assert from_env(query_settings()).demand_dir is None
+    with pytest.raises(ValueError, match="require CATALOG_MODE"):
+        from_env({"CATALOG_DEMAND_DIR": str(tmp_path)})
+    for invalid in ("relative", str(tmp_path / "absent")):
+        with pytest.raises(ValueError, match="CATALOG_DEMAND_DIR"):
+            from_env(query_settings(CATALOG_DEMAND_DIR=invalid))
+    configured = from_env(query_settings(CATALOG_DEMAND_DIR=str(tmp_path)))
+    assert configured.demand_dir == tmp_path

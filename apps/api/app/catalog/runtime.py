@@ -74,10 +74,16 @@ class Runtime:
                     config.bearer_token(),
                     Cache(directory / "query-cache.sqlite"),
                     transport=transport,
+                    demand_dir=config.demand_dir,
                     allow_private_http=config.allow_private_http,
                 )
                 self.search = ProviderSearch(
-                    self.metadata, database, directory, tuple(origins), hosts
+                    self.metadata,
+                    database,
+                    directory,
+                    tuple(origins),
+                    hosts,
+                    demand_dir=config.demand_dir,
                 )
             except sqlite3.Error:
                 # A broken disposable cache cannot stop already accepted local jobs.
