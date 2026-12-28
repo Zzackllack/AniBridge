@@ -62,6 +62,10 @@ prerequisite for individual searches. Initial client validation may still need
 a release in the selected category. Local UI actions to prepare movies, seasons
 or series and display coverage remain future work.
 
+After integration, compare the [all-in-one prototype plan](ALL_IN_ONE.md)
+with the separate Compose services. Keep the current defaults until the
+installation, resource and recovery checks support a change.
+
 ## Public service gates (release)
 
 Target contract: [PUBLIC_SERVICE.md](PUBLIC_SERVICE.md). These gates apply to the
