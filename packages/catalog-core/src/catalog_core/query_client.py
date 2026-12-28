@@ -13,6 +13,7 @@ import httpx
 
 from catalog_core.json_codec import dumps, loads
 
+from .demand_channel import hint
 from .protocol import MAX_RESPONSE, Request, Response
 
 
@@ -180,6 +181,7 @@ class Client:
         token: str,
         cache: Cache,
         *,
+        demand_dir: Path | None = None,
         ttl_s: float = 60,
         stale_s: float = 86400,
         deadline_s: float = 3,
@@ -202,6 +204,7 @@ class Client:
         ):
             raise ValueError("invalid metadata origin")
         self.origin, self.source_id, self.cache = origin.rstrip("/"), source_id, cache
+        self.demand_dir = demand_dir
         self.ttl_s, self.stale_s, self.deadline_s = ttl_s, stale_s, deadline_s
         # Partition private cache/revision state by credential, not a password
         # verifier. The credential is sent only in the Authorization header.
@@ -278,7 +281,9 @@ class Client:
                 if old.revision < self.revision_floor(request.provider):
                     raise ValueError("cached revision regressed")
                 age = now - cached[1]
-                if 0 <= age < self.ttl_s:
+                if 0 <= age < self.ttl_s and old.revision >= hint(
+                    self.demand_dir, request.provider
+                ):
                     return Result(old, "hit", age)
             except ValueError, TypeError, sqlite3.Error:
                 old = None  # Corrupt cache cannot become an outage answer.
@@ -371,6 +376,9 @@ class Client:
     async def fetch(self, request: Request, *, now: float | None = None) -> Result:
         """Share one same-key miss; cancellation belongs to each waiter."""
         key = self.key(request)
+        # Do not join a still-running request started before a local publication.
+        if self.demand_dir is not None:
+            key += f":{hint(self.demand_dir, request.provider)}"
         if self.waiters >= 64:
             raise Unavailable("client_busy")
         task = self.pending.get(key)

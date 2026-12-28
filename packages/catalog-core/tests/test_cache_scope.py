@@ -352,3 +352,53 @@ def test_compressed_bad_request_is_not_read(tmp_path):
             await client.close()
 
     asyncio.run(exercise())
+
+
+def test_late_publication_refreshes_negatives_without_trusting_the_queue(tmp_path):
+    from catalog_core.demand_channel import announce
+
+    request = Request(operation="titles", params={"t": "tvsearch", "q": "Example"})
+    revision = 1
+
+    def serve(_):
+        response = Response(
+            query_digest=request_digest(request),
+            source_id="source",
+            provider=request.provider,
+            revision=revision,
+            snapshot_digest="0" * 64,
+            listing_checked_at=1,
+            total=0,
+            offset=0,
+            mapping="unresolved",
+            rows=[],
+        )
+        return httpx.Response(200, json=response.model_dump())
+
+    async def scenario():
+        nonlocal revision
+        client = query_client.Client(
+            "https://catalog.example",
+            "source",
+            "token",
+            Cache(tmp_path / "cache.sqlite"),
+            demand_dir=tmp_path,
+            transport=httpx.MockTransport(serve),
+        )
+        try:
+            assert (await client.fetch(request)).response.revision == 1
+            assert (await client.fetch(request)).state == "hit"
+            revision = 2
+            announce(tmp_path, "s.to", 99)
+            assert (await client.fetch(request)).state == "hit"
+            announce(tmp_path, request.provider, 2)
+            assert (await client.fetch(request)).response.revision == 2
+            assert (await client.fetch(request)).state == "hit"
+            announce(tmp_path, request.provider, 999)
+            assert (await client.fetch(request)).response.revision == 2
+            assert client.revision_floor(request.provider) == 2
+            assert client.requests == 3
+        finally:
+            await client.close()
+
+    asyncio.run(scenario())
