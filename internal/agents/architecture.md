@@ -82,9 +82,14 @@ separate: private v5 descriptors/IDs/fingerprints and durable admission support
 verified cross-provider evidence reuse, while each provider retains its own
 source identities and accepted maps. Public catalog/wire schemas remain unchanged.
 Stable canonical evidence is eligible weekly; meaningful newly observed gaps
-daily, under the shared 30/minute cap. This does not add demand refresh or search
-scraping. See spec 020's current IMPLEMENTATION.md and ISSUES.md for correspondence
-rules and unresolved acceptance work.
+daily, under the shared 30/minute cap.
+
+With [local priority indexing](../../scripts/catalog/query_pilot/SELF_HOSTED.md),
+specific Torznab misses can request work over a separate private SQLite queue.
+The API waits briefly for published evidence. The collector daemon still owns
+provider requests, mapping and publication. Neither the metadata read service
+nor Sonarr/Radarr requires a queue connection. A revision marker can invalidate
+a cached response but cannot authorize a release or advance a revision floor.
 
 Publication runs separately from enrichment with one serialized export slot,
 a fixed 420-second child deadline and per-provider retry backoff capped at one

@@ -234,3 +234,16 @@ def test_filmo_v8_snapshot_verify_preserves_offer_and_rejects_mutation(tmp_path)
         ValueError, match="stopped-state preservation failed: release_metadata"
     ):
         script.run("verify", config_path, plan)
+
+
+def test_keyless_movie_metadata_is_explicit_and_publishable(tmp_path, monkeypatch):
+    config = prepare(
+        monkeypatch,
+        tmp_path,
+        "--filmo-origin",
+        "https://movies.example",
+        "--movie-metadata",
+        "radarr",
+    )
+    assert config["canonical_sources"]["movie"] == "radarr"
+    assert "radarr-skyhook-v1" in load(tmp_path / "worker.json").publication_sources

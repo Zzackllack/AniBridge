@@ -48,35 +48,19 @@ Keep this list short; everything else is release or product work.
 
 ## Progressive self-hosting proposal
 
-Post-merge exploration. A fresh, self-contained install should find a specific
-episode or movie before the entire catalog is indexed. Sonarr and Radarr call
-AniBridge through Torznab. AniBridge needs neither their API keys nor access
-to their libraries. This proposal leaves the current read API, defaults and
-[public service target](PUBLIC_SERVICE.md) unchanged.
+[Single-host priority indexing](../../../scripts/catalog/query_pilot/SELF_HOSTED.md)
+is opt-in. A specific first-page Torznab miss can promote work in the existing
+collector and wait briefly for verified publication. Provider admission,
+canonical matching, language filters and local corrections still apply.
+No client API keys, library access, callback or public write route are needed.
 
-1. Discover titles and aliases first. Track detail coverage, release availability
-   and canonical mapping separately. A title can be browsable while its episodes
-   are still unknown. A filtered result or an outage cannot prove absence.
-2. On a specific search with missing evidence, prioritize the smallest useful
-   task in the operator's own worker. Merge repeated requests, enforce existing
-   budgets and cooldowns, and reserve capacity for normal maintenance. A broad
-   search or RSS poll must never enqueue the entire catalog. Keep scheduling
-   private and separate from the read-only metadata endpoint.
-3. Use season evidence where sufficient and check missing details. Publish
-   verified changes promptly. If time remains, retry the original query once
-   against the new revision, bypassing any superseded empty cache entry.
-   Preserve canonical numbering, native selection and language filters.
-4. If the search finishes first, keep collecting. Preserve usable results and
-   failure semantics. A later search can use the prepared release. Normal RSS
-   may surface eligible new releases. No guaranteed retry, forced grab or
-   artificial change to first-seen time. A future local UI could offer
-   **Prepare movie**, **Prepare season** and **Prepare series**.
-
-First acceptance test: start empty with no outbound access to either client.
-Exercise an ID-only search, differing episode numbering, a movie, simultaneous
-misses, slow publication, ambiguous matches and an outage. Verify both same-call
-success and a later successful search after restart. Measure time to the first
-correct result and upstream requests per result before setting latency goals.
+Remaining acceptance work is to measure time to first usable release on fresh
+and mature real catalogs, including listing discovery, numbering differences,
+publisher contention and upstream cooldowns. Check cold TV and movie ID searches
+through supported clients and repeat after restart. A complete crawl is not a
+prerequisite for individual searches. Initial client validation may still need
+a release in the selected category. Local UI actions to prepare movies, seasons
+or series and display coverage remain future work.
 
 ## Public service gates (release)
 

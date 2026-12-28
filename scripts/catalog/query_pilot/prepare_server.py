@@ -18,13 +18,17 @@ def main() -> None:
     parser.add_argument("--source-id", default="private-linux-pilot")
     parser.add_argument("--aniworld-origin", default="https://aniworld.to")
     parser.add_argument("--serienstream-origin", default="https://serienstream.to")
+    parser.add_argument(
+        "--movie-metadata",
+        choices=("off", "radarr"),
+        default="off",
+        help="use the public Radarr metadata source for movie IDs without access to a Radarr instance",
+    )
     parser.add_argument("--megakino-origin")
     parser.add_argument("--megakino-sitemap-origin", action="append", default=[])
     parser.add_argument(
         "--filmo-origin",
-        help=(
-            "enable Filmo movie catalog collection; movie canonicalization remains off"
-        ),
+        help=("enable Filmo movie catalog collection"),
     )
     args = parser.parse_args()
     origins = {"aniworld.to": args.aniworld_origin, "s.to": args.serienstream_origin}
@@ -58,7 +62,7 @@ def main() -> None:
         "providers": origins,
         "canonical_sources": {
             "tv": "skyhook",
-            "movie": "off",
+            "movie": args.movie_metadata,
             "episode_languages": ["deu"],
         },
         "state_dir": "/state",
@@ -69,6 +73,8 @@ def main() -> None:
         "bind_host": "0.0.0.0",
         "bind_port": 8080,
     }
+    if args.movie_metadata == "radarr":
+        worker["publication_sources"].append("radarr-skyhook-v1")
     if args.megakino_sitemap_origin:
         worker["sitemap_origins"] = {"megakino": args.megakino_sitemap_origin}
     client_env = "\n".join(
@@ -95,9 +101,9 @@ def main() -> None:
     print(
         "Prepared worker.json, client.env and metadata-token. Compose initializes private container ownership separately."
     )
-    if args.filmo_origin:
+    if args.filmo_origin and args.movie_metadata == "off":
         print(
-            "Filmo movie canonicalization is off by default. Set canonical_sources.movie to radarr for keyless exact-IMDb enrichment, or tmdb with a private token. Radarr abstains when no explicit IMDb ID is present."
+            "Filmo movie canonicalization is off by default. Set canonical_sources.movie to radarr for keyless movie enrichment, or tmdb with a private token. Also allow the selected source in publication_sources."
         )
 
 

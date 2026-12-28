@@ -15,6 +15,9 @@ Essentials
 - Database: SQLite with Alembic migrations in `apps/api/app/db/migrations`.
 - Use of Context7 for up-to-date external documentation.
 - On change of any environment variable, update `apps/api/.env.example`.
+- Local priority indexing is opt-in. Share `CATALOG_DEMAND_DIR` only between
+  the query API client and its own collector daemon. See
+  [self-hosted setup](scripts/catalog/query_pilot/SELF_HOSTED.md).
 - Keep upstream state under `ANIWORLD_INSTALL_FOLDER` (default
   `${DATA_DIR}/aniworld`); do not mutate process `HOME` for library imports.
 - Keep the code vocabulary explicit: `providers/` means catalogue sites

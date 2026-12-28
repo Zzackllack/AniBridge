@@ -6,6 +6,9 @@ fixtures. This guide prepares a new explicitly authorized installation; use
 second collector against retained live volumes. Current acceptance gaps are in
 [the open-work list](../../../internal/specs/020-catalog-query-api-evaluation/ISSUES.md).
 
+For single-host collection with a local AniBridge API and optional priority
+indexing, use [SELF_HOSTED.md](SELF_HOSTED.md).
+
 ## Metadata network and credentials
 
 The metadata server uses HTTP behind the operator's TLS ingress. An omitted
@@ -55,8 +58,9 @@ explicit origin/sitemap aliases and observed language evidence. A canonical
 credential cannot establish a missing player language.
 
 For optional Filmo movies, add `--filmo-origin https://filmo.to` when preparing
-a new installation. The helper leaves canonical movie matching off. To enable
-background movie matching, choose one worker `canonical_sources.movie` source.
+a new installation. Movie matching defaults to off. Pass `--movie-metadata radarr`
+to configure the keyless source and its publication allowlist together. For
+manual configuration, choose one worker `canonical_sources.movie` source.
 `radarr` requires no credential. It uses an explicit IMDb ID when available;
 otherwise it searches up to two distinct names with the year, accepts only a
 unique exact-title/year candidate and verifies the movie detail independently.

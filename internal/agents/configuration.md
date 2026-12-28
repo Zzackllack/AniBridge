@@ -124,6 +124,9 @@ AniBridge centralizes configuration in `apps/api/app/config.py`. Values are deri
 78. `CATALOG_ALLOW_PRIVATE_HTTP` — Permit unencrypted HTTP to non-loopback
     hosts for trusted-network testing; no private-address enforcement (default
     `false`; loopback HTTP remains allowed).
+79. `CATALOG_DEMAND_DIR` — Optional existing absolute path on a dedicated
+    writable local volume shared by the query-mode API and collector daemon.
+    Leave unset for remote catalogs. See [single-host setup](../../scripts/catalog/query_pilot/SELF_HOSTED.md).
 
 ## Removed Legacy Proxy Variables
 

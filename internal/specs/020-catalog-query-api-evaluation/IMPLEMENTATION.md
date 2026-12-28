@@ -27,6 +27,15 @@ settings rather than ignore them. JSON file configuration is removed; a
 nonempty `CATALOG_CONFIG_FILE` fails startup instead of falling back to legacy.
 No API endpoint is preset; the Oracle-hosted endpoint is private testing only.
 
+On one host, the query-mode API and collector daemon can opt into a dedicated
+local queue via [`CATALOG_DEMAND_DIR`](../../../scripts/catalog/query_pilot/SELF_HOSTED.md).
+Only specific first-page TV and movie misses can submit jobs. The worker may
+use a canonical title hint to select a unique discovered title. The hint never
+establishes a match. Collection, mapping and publication remain worker-owned.
+A committed revision can trigger a reread under the original search budget.
+The API keeps the initial outcome when the wait expires. The metadata service
+has no queue access and its wire contract is unchanged.
+
 Filmo movie collection and grabs are an explicit query-mode extension, not a
 rename/removal of Megakino or a legacy query-time scraper. Each native source
 choice has its own stable release identity and frozen selection descriptor.
