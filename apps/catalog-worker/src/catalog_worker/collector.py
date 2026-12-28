@@ -21,6 +21,7 @@ from catalog_core.supervisor import run_child_async
 from .adapters import listing_path
 from .aniworld import Link, Page
 from .config import Config
+from .demand_paths import deferred_descendant
 from .fetch_slot import FetchSlot
 from .listing import Links, Traversal
 from .signals import Signals
@@ -60,6 +61,8 @@ class Collector:
     def __init__(
         self, config: Config, state: State, fetcher=None, clock=time.time
     ) -> None:
+        self.priority_path: str | None = None
+        self.priority_streak = 0
         self.session = None
         if fetcher is None:
             if state.provider == "megakino":
@@ -139,6 +142,30 @@ class Collector:
         if self.session is not None:
             await self.session.close()
 
+    def _priority_claim(self, now: int) -> dict | None:
+        """Only lease existing ledger work. Leave every fifth turn to discovery."""
+        if self.priority_path is None or self.priority_streak >= 4:
+            return None
+        with atomic(self.state.db):
+            row = self.state.db.execute(
+                """SELECT w.*, p.generation AS signal_generation
+                   FROM work w LEFT JOIN signal_pending p USING(path)
+                   WHERE w.path=? AND w.lease_until<=?
+                   AND (p.due IS NULL OR p.due<=?)
+                   AND NOT EXISTS (SELECT 1 FROM omissions o WHERE o.kind='title'
+                                   AND o.id=w.title_id AND o.tombstoned=1)""",
+                (self.priority_path, now, now),
+            ).fetchone()
+            if row is None or (row["due"] > now and not deferred_descendant(row, now)):
+                return None
+            self.state.db.execute(
+                "UPDATE work SET lease_until=? WHERE path=?",
+                (now + self.config.limits["title_deadline_s"], row["path"]),
+            )
+            # A demand claim must discover children immediately. The existing
+            # targeted flag means RSS-only and would defer them for a week.
+            return {**dict(row), "incremental": True, "interactive": True}
+
     def prepare(
         self, listing_allowed: bool = True, signal_allowed: bool = True
     ) -> Plan | None:
@@ -153,15 +180,23 @@ class Collector:
         from .storage import check
 
         check(config)
+        priority = self._priority_claim(now)
+        self.priority_streak = self.priority_streak + 1 if priority else 0
         recent = (
-            bool(meta["listing_checked_at"])
+            priority is None
+            and bool(meta["listing_checked_at"])
             and signal_allowed
             and Signals(state).reserve(
                 now, config.providers[state.provider], config.limits["title_deadline_s"]
             )
         )
-        listing = not recent and listing_allowed and meta["next_listing"] <= now
-        work = (
+        listing = (
+            priority is None
+            and not recent
+            and listing_allowed
+            and meta["next_listing"] <= now
+        )
+        work = priority or (
             None
             if listing or recent
             else state.claim(
@@ -242,6 +277,7 @@ class Collector:
                 reconciliation=bool(
                     plan.work
                     and plan.work.get("incremental")
+                    and not plan.work.get("interactive")
                     and not plan.work.get("targeted")
                     and not plan.work.get("batch_bootstrap")
                     and plan.work["checked_at"] is not None

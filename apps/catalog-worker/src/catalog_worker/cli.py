@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import os
 import signal
 import sqlite3
 import sys
@@ -9,12 +10,14 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from catalog_core import demand_channel
 from catalog_core.files import ProcessLock
 from catalog_core.supervisor import ChildDeadline, ChildFailure, run_child_async
 
 from .canonical import Enricher
 from .collector import Collector
 from .config import load
+from .demand_runner import DemandRunner
 from .events import Events
 from .pipeline import Pipeline
 from .publication_retry import PublicationGate, publish_loop, publish_once
@@ -139,6 +142,9 @@ async def collect(path: Path, once: bool) -> None:
             tasks = [asyncio.create_task(maintain(state)) for state in states]
             await asyncio.gather(*tasks)
         else:
+            directory = demand_channel.directory(
+                os.environ.get("CATALOG_DEMAND_DIR", "")
+            )
             tasks = [
                 asyncio.create_task(pipeline.run()),
                 *(asyncio.create_task(maintain(state)) for state in states),
@@ -156,6 +162,15 @@ async def collect(path: Path, once: bool) -> None:
                     for state in states
                 ),
             ]
+            if directory is not None:
+                for collector in collectors:
+                    runner = DemandRunner(
+                        directory,
+                        collector,
+                        enricher,
+                        wakeups[collector.state.provider],
+                    )
+                    tasks.append(asyncio.create_task(runner.run(events)))
             await asyncio.gather(*tasks)
     finally:
         await _cancel_and_wait(tasks)
