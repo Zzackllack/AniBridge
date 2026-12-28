@@ -262,6 +262,13 @@ def pending(directory: Path, provider: str, now: int) -> list[Job]:
         return [_read(row) for row in rows]
 
 
+def expire(directory: Path, key: str) -> None:
+    """Release a slot without caching a miss when a retry outlives its job."""
+    _validate_key(key)
+    with _connect(directory, write=True) as db:
+        db.execute("DELETE FROM demand_job WHERE key=? AND status='pending'", (key,))
+
+
 def finish(directory: Path, key: str, now: int, *, published: bool) -> None:
     """A late callback must never settle a replacement for an expired job."""
     _validate_key(key)

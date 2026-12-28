@@ -79,6 +79,9 @@ def next_path(
     if state.provider == "megakino" and not base.startswith("/films/"):
         return None
 
+    cutoff = now - fresh_s
+    expires = job.created_at + PENDING_TTL
+
     def due(path: str, expected: str) -> bool:
         work = state.db.execute(
             """SELECT w.*, g.unknown_languages, p.generation AS signal_generation FROM work w
@@ -93,12 +96,10 @@ def next_path(
             if deferred_descendant(work, now):
                 return True
             # Work deferred by admission or a short retry is still unknown.
-            if (work["failures"] or work["checked_at"] is None) and work[
-                "due"
-            ] < job.created_at + PENDING_TTL:
+            if work["due"] < expires and _needs_refresh(work, cutoff):
                 raise AdmissionDeferred(work["due"] - now)
             return False
-        return _needs_refresh(work, now - fresh_s)
+        return _needs_refresh(work, cutoff)
 
     if due(base, "title"):
         return base
@@ -149,6 +150,7 @@ def next_path(
     for root in roots:
         if due(root, "season"):
             return root
+    retry_at = expires
     for root in roots:
         if job.episode:
             label = "film" if root.endswith("/filme") else "episode"
@@ -166,12 +168,16 @@ def next_path(
                      AND w.path>=? AND w.path<? ORDER BY w.path""",
                 (title_id, root + "/", root + "0"),
             ):
-                if work["due"] > now and not deferred_descendant(work, now):
-                    continue
-                if _needs_refresh(work, now - fresh_s) and adapter(
+                if not _needs_refresh(work, cutoff) or not adapter(
                     state.provider
                 ).EPISODE.fullmatch(work["path"]):
+                    continue
+                if work["due"] <= now or deferred_descendant(work, now):
                     return work["path"]
+                # Let another ready episode run before waiting on a retry.
+                retry_at = min(retry_at, work["due"])
+    if retry_at < expires:
+        raise AdmissionDeferred(retry_at - now)
     return None
 
 

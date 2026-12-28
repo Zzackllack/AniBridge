@@ -262,3 +262,43 @@ def test_requested_episode_can_advance_past_rss_backlog_but_not_targeted_retry(
         assert collector._priority_claim(now)["path"] == EPISODE
     finally:
         state.close()
+
+
+def test_restart_after_publication_before_first_journal_read(tmp_path):
+    config, state, key = prepare(tmp_path)
+    now = int(time.time())
+    try:
+        for page in (
+            Page((Link(SEASON, "Season"),), (), 0, "Example"),
+            Page((Link(EPISODE, "One"),), (), 0, None),
+            Page((), ("de-dub",), 0, None, episode_title="One"),
+        ):
+            state.detail(state.claim(now), page, now)
+        old_receipt = state.db.execute(
+            "SELECT receipt FROM publication_meta"
+        ).fetchone()[0]
+        new = publish(config, state, now)
+        new_receipt = state.db.execute(
+            "SELECT receipt FROM publication_meta"
+        ).fetchone()[0]
+        assert not state.db.execute("SELECT 1 FROM publication_change").fetchone()
+        runner = DemandRunner(
+            tmp_path,
+            Collector(config, state, fetcher=object()),
+            Enricher(config.canonical_sources),
+            asyncio.Event(),
+        )
+        # A pointer alone cannot prove the publisher acknowledged this revision.
+        with state.db:
+            state.db.execute("UPDATE publication_meta SET receipt=?", (old_receipt,))
+        asyncio.run(runner.step())
+        assert demand.status(tmp_path, key, now + 5) == "pending"
+        assert not demand_channel.hint(tmp_path, SITE)
+        with state.db:
+            state.db.execute("UPDATE publication_meta SET receipt=?", (new_receipt,))
+        asyncio.run(runner.step())
+        assert demand.status(tmp_path, key, now + 5) == "published"
+        assert demand_channel.hint(tmp_path, SITE) == new["revision"] == 2
+        assert not runner.wakeup.is_set()
+    finally:
+        state.close()

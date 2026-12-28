@@ -482,3 +482,33 @@ def test_configured_refresh_cadence_applies_to_priority_work(tmp_path):
         assert next_path(state, tid, Job("tvsearch"), NOW, fresh_s=3600) == base
     finally:
         state.close()
+
+
+def test_stale_page_and_season_retry_keep_priority_without_hiding_ready_siblings(
+    tmp_path,
+):
+    from catalog_core.providers.transport import AdmissionDeferred
+
+    state, tid, base = series(tmp_path)
+    season = base + "/staffel-1"
+    first, second = season + "/episode-1", season + "/episode-2"
+    try:
+        job = Job("tvsearch", season=1)
+        complete(state, tid, base, "title", due=NOW + 5, checked_at=NOW - FRESH_SECONDS)
+        with pytest.raises(AdmissionDeferred) as deferred:
+            next_path(state, tid, job, NOW)
+        assert deferred.value.seconds == 5
+        assert next_path(state, tid, job, NOW + 5) == base
+
+        complete(state, tid, base, "title")
+        complete(state, tid, season, "season")
+        seed_work(state, tid, first, "episode", failures=1, due=NOW + 10)
+        seed_work(state, tid, second, "episode")
+        assert next_path(state, tid, job, NOW) == second
+        seed_work(state, tid, second, "episode", failures=1, due=NOW + 7)
+        with pytest.raises(AdmissionDeferred) as deferred:
+            next_path(state, tid, job, NOW)
+        assert deferred.value.seconds == 7
+        assert next_path(state, tid, job, NOW + 7) == second
+    finally:
+        state.close()

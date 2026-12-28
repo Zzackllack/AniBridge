@@ -361,3 +361,18 @@ def test_concurrent_first_submissions_join_one_job(tmp_path):
         keys = set(pool.map(submit_once, range(6)))
     assert len(keys) == 1
     assert [job.key for job in demand.pending(tmp_path, PROVIDER, NOW)] == list(keys)
+
+
+def test_expiring_unretryable_attempt_preserves_replacement_and_completed_jobs(
+    tmp_path,
+):
+    key = demand.submit(tmp_path, PROVIDER, tv(), NOW)
+    demand.expire(tmp_path, key)
+    assert demand.status(tmp_path, key, NOW) == "expired"
+    replacement = demand.submit(tmp_path, PROVIDER, tv(), NOW)
+    assert replacement and replacement != key
+    demand.expire(tmp_path, key)
+    assert demand.status(tmp_path, replacement, NOW) == "pending"
+    demand.finish(tmp_path, replacement, NOW, published=True)
+    demand.expire(tmp_path, replacement)
+    assert demand.status(tmp_path, replacement, NOW) == "published"

@@ -15,6 +15,7 @@ from .demand_hints import hints
 from .demand_identity import resolve
 from .demand_paths import next_path
 from .events import Events
+from .publication_base import receipt
 from .read_catalog import provider_root, read_pointer
 
 
@@ -55,6 +56,13 @@ class DemandRunner:
             pointer = read_pointer(root)
             if type(pointer.get("revision")) is not int:
                 raise ValueError("invalid catalog revision")
+            stored = self.state.db.execute(
+                "SELECT receipt FROM publication_meta"
+            ).fetchone()[0]
+            if stored != receipt(self.collector.config, pointer):
+                # The next step will recheck the job after the publisher has
+                # acknowledged its pointer. Until then leave the job pending.
+                return
             if pointer["revision"] != demand_channel.hint(self.directory, job.provider):
                 await asyncio.to_thread(
                     demand_channel.announce,
@@ -173,6 +181,18 @@ class DemandRunner:
             return
 
         await self.enricher.tick(state, now, title_id=tid)
+        if job.ids:
+            # A background tick may have already failed this lookup, in which
+            # case tick() is idle. The durable per-title clock covers both.
+            failed = state.db.execute(
+                "SELECT next_due FROM mapping_input WHERE title_id=? AND failures>0",
+                (tid,),
+            ).fetchone()
+            if failed:
+                if failed[0] >= job.created_at + demand.PENDING_TTL:
+                    await asyncio.to_thread(demand.expire, self.directory, job.key)
+                    return
+                raise AdmissionDeferred(failed[0] - now)
         if self.enricher.last_work in {
             "inputs_changed",
             "admission_deferred",
@@ -183,7 +203,18 @@ class DemandRunner:
         if progress.generation is not None:
             progress.publishing = True
         else:
-            await self.finish(job, False)
+            # A concurrent export or a restart can leave no journal row to
+            # observe. A clean title with releases and an acknowledged catalog
+            # warrants a reread. The API still verifies IDs and filters.
+            published = state.db.execute(
+                """SELECT 1 FROM publication_meta
+                   WHERE receipt IS NOT NULL AND published_generation>0
+                     AND NOT EXISTS (SELECT 1 FROM publication_change WHERE title_id=?)
+                     AND EXISTS (SELECT 1 FROM entity JOIN release USING(entity_id)
+                                 WHERE title_id=?)""",
+                (tid, tid),
+            ).fetchone()
+            await self.finish(job, published is not None)
 
     async def run(self, events: Events) -> None:
         while True:

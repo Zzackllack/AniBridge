@@ -79,6 +79,10 @@ before enabling downloads.
   first, try again later. Work can outlive the caller. There is no callback,
   automatic grab or guaranteed client retry. A failed read can still return
   unavailable. An empty response cannot establish permanent absence.
+- A short retry keeps its place in the queue while other ready work proceeds.
+  If a failed ID lookup cannot retry within the job lifetime, the queue frees
+  the slot without caching a miss. The worker keeps the original retry deadline.
+  Repeating the search cannot force an early mapping retry.
 
 ## State and limits
 

@@ -75,7 +75,10 @@ def detail_page(provider, path):
 
 
 @pytest.mark.parametrize("provider", ["megakino", "filmo.to"])
-def test_demand_movie_cold_tmdb_lookup_enriches_and_publishes(tmp_path, provider):
+@pytest.mark.parametrize("outage", [False, True])
+def test_demand_movie_cold_tmdb_lookup_enriches_and_publishes(
+    tmp_path, provider, outage
+):
     now = int(time.time())
     path = PATHS[provider]
     config_path = tmp_path / "worker.json"
@@ -101,6 +104,8 @@ def test_demand_movie_cold_tmdb_lookup_enriches_and_publishes(tmp_path, provider
         assert origin == RADARR and "bearer" not in options
         calls.append((request_path, query))
         if request_path == "/v1/search":
+            if outage:
+                return Fetch("transport_failure")
             body = [MOVIE]
         elif request_path == "/v1/movie/123":
             body = MOVIE
@@ -139,6 +144,30 @@ def test_demand_movie_cold_tmdb_lookup_enriches_and_publishes(tmp_path, provider
 
         await runner.step()
         await runner.step()
+        if outage:
+            # One failed mapping sets a durable 300s backoff, longer than the
+            # job lifetime. A new search cannot reset or extend that backoff.
+            assert not wakeup.is_set()
+            retry_at = state.db.execute(
+                "SELECT next_due FROM mapping_input WHERE failures=1"
+            ).fetchone()[0]
+            assert retry_at >= now + 300
+            assert demand.status(tmp_path, key, int(time.time())) == "expired"
+            replacement = demand.submit(
+                tmp_path,
+                provider,
+                query.parse({"t": "movie", "tmdbid": "123"}),
+                int(time.time()),
+            )
+            assert replacement and replacement != key
+            await runner.step()
+            assert demand.status(tmp_path, replacement, int(time.time())) == "expired"
+            assert sum(path == "/v1/search" for path, _ in calls) == 1
+            assert (
+                state.db.execute("SELECT next_due FROM mapping_input").fetchone()[0]
+                == retry_at
+            )
+            return
         assert wakeup.is_set()
         assert calls == [
             ("/v1/movie/123", None),
