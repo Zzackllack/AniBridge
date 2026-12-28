@@ -9,6 +9,8 @@ corrections, serves Torznab and runs accepted jobs.
 - [Identities and magnets](identity.md): stable source identities and compatibility.
 - [Public service contract](PUBLIC_SERVICE.md): anonymous read-only endpoint target.
 - [Open acceptance work](ISSUES.md): remaining engineering and release gates.
+- [Progressive self-hosting proposal](ISSUES.md#progressive-self-hosting-proposal):
+  prioritize a missing episode or movie without access to Sonarr or Radarr.
 - [Server setup](../../../scripts/catalog/query_pilot/SERVER.md),
   [state-preserving updates](../../../scripts/catalog/query_pilot/WORKER_UPDATES.md)
   and [generated-media acceptance](../../../scripts/catalog/query_pilot/ACCEPTANCE.md).
