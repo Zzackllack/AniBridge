@@ -12,10 +12,9 @@
 - Releases are cut by the `Release / Cut Release` GitHub Actions workflow.
 - `Makefile` release targets are wrappers around `gh workflow run`; they do not
   create release commits or tags locally.
-- Real releases are allowed only from the current GitHub default-branch tip
-  (currently `main`); other branches may run dry-runs only. The Makefile still
-  defaults to `main`, so changing the repository default requires coordinated
-  release-policy changes.
+- Only the current tip of `main` can cut stable v2 patch/minor releases.
+  The Actions form defaults to a dry run. Changing the GitHub default branch
+  does not promote v3. Major bumps are rehearsal-only pending v3 release policy.
 - Version bumps also update `docs/src/openapi.json` (`info.version`) and `docs/package.json` (`version`) for the docs API reference.
 - Python distributions built via `uv run --with build python -m build`.
 - PyInstaller builds use `apps/api/anibridge.spec` and `apps/api/hooks/hook-fake_useragent.py`.
@@ -42,8 +41,8 @@ For Pull Request preview links in Cloudflare's native PR status comment, use
 
 1. Run tests: `cd apps/api && pytest`.
 2. Update docs as needed.
-3. Dispatch `make patch`, `make minor`, or `make major` from a machine with
-   authenticated `gh`, or run `Release / Cut Release` directly in GitHub.
+3. Dispatch `make patch` or `make minor` from a machine with
+   authenticated `gh`, or run `Release / Cut Release` on `main` in GitHub with dry run unchecked.
 4. For rehearsal on a feature branch, run `make release-dry-run
    RELEASE_TYPE=patch|minor|major`.
 5. Verify the workflow creates the release commit, annotated tag, GitHub
@@ -76,8 +75,8 @@ For Pull Request preview links in Cloudflare's native PR status comment, use
   creates the release commit and tag in CI, builds release artifacts, publishes
   versioned GHCR images, and creates the GitHub release.
 - `release-on-tag.yml`: guardrail workflow that rejects manual pushes of `v*`
-  tags outside the CI release workflow while allowing tags created by the
-  release commit shape `chore(release): cut vX.Y.Z`.
+  tags with the wrong commit subject. A matching subject also needs a v2 tag
+  on `main`. Use a tag ruleset to enforce who may create tags.
 
 ## v3 integration and preview images
 
