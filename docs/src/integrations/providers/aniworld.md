@@ -36,12 +36,12 @@ Because branding and domains in this ecosystem can change quickly, treat these d
 - AniBridge can resolve AniWorld series slugs from your Sonarr/Prowlarr queries.
 - Episode checks are performed per season/episode and language.
 - Release names are generated so *arr tools can parse episodes more reliably.
-- AniWorld specials (`/filme`) are handled with metadata-based mapping to reduce import mismatches.
+- AniWorld specials and films (season 0, `/anime/<slug>/staffel-0`) are handled with metadata-based mapping to reduce import mismatches.
 
 ## Practical Notes For Setup
 
 - Provider key in config: `aniworld.to`
-- Slugs typically follow: `/anime/stream/<slug>`
+- Slugs typically follow: `/anime/<slug>` (the pre-redesign `/anime/stream/<slug>` form is still accepted in saved index HTML)
 - AniBridge can pull title index data from a live alphabet URL or a local HTML fallback.
 - Default language candidates in AniBridge:
   - `German Dub`

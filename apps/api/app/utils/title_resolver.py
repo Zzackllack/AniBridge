@@ -22,13 +22,14 @@ from app.config import (
     STO_BASE_URL,
 )
 from app.providers import get_provider
+from app.providers.aniworld.provider import ANIWORLD_SLUG_PATTERN
 from app.providers.base import CatalogProvider
 
 configure_logger()
 
 # Site-specific regex patterns for slug extraction
 HREF_PATTERNS: Dict[str, re.Pattern[str]] = {
-    "aniworld.to": re.compile(r"/anime/stream/([^/?#]+)"),
+    "aniworld.to": ANIWORLD_SLUG_PATTERN,
     "s.to": re.compile(r"/serie/([^/?#]+)"),
     "megakino": re.compile(r"/(?:serials|films)/\d+-([^./?#]+)"),
 }

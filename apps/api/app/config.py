@@ -212,7 +212,7 @@ ANIWORLD_ALPHABET_HTML = Path(
     os.getenv("ANIWORLD_ALPHABET_HTML", DATA_DIR / "aniworld-alphabeth.html")
 )
 ANIWORLD_ALPHABET_URL = os.getenv(
-    "ANIWORLD_ALPHABET_URL", f"{ANIWORLD_BASE_URL}/animes-alphabet"
+    "ANIWORLD_ALPHABET_URL", f"{ANIWORLD_BASE_URL}/animes?by=alpha"
 ).strip()
 
 # S.to (series)

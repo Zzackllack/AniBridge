@@ -38,7 +38,7 @@ AniBridge centralizes configuration in `apps/api/app/config.py`. Values are deri
 8. `PGID` — GID for container group (default `1000`).
 9. `CHOWN_RECURSIVE` — Entrypoint recursive chown (`true`).
 10. `ANIWORLD_ALPHABET_HTML` — Override local HTML (default empty, triggers remote fetch).
-11. `ANIWORLD_ALPHABET_URL` — AniWorld alphabet page (default `https://aniworld.to/animes-alphabet`).
+11. `ANIWORLD_ALPHABET_URL` — AniWorld alphabet page (default `https://aniworld.to/animes?by=alpha`).
 12. `ANIWORLD_TITLES_REFRESH_HOURS` — Title refresh interval (default `24`).
 13. `STO_ALPHABET_HTML` — Override local s.to HTML.
 14. `STO_ALPHABET_URL` — s.to alphabet page.

@@ -50,7 +50,7 @@ Supported operations via `t`:
   STRM dual-item seasons, increase `limit` if you want more complete results.
 - `tvsearch` emits items only for actually available languages/providers
   (using cached probe or live check).
-- For AniWorld specials/extras (`/filme`), AniBridge applies
+- For AniWorld specials/extras (season 0, `/staffel-0`), AniBridge applies
   metadata-backed mapping to map Sonarr's requested special
   numbering/title to AniWorld's source `film-N` entries when they
   diverge.
