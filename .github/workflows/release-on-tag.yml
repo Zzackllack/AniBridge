@@ -21,6 +21,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # Fetch tags without trying to check out a possible blob or tree.
+          ref: refs/heads/main
           fetch-depth: 0
 
       - name: Reject manual release tag push
@@ -28,16 +30,21 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF#refs/tags/}"
           tag_oid=$(git rev-parse --verify "$GITHUB_REF")
-          commit=$(git rev-parse --verify "${tag_oid}^{commit}")
-          if [[ "$GITHUB_SHA" != "$commit" && "$GITHUB_SHA" != "$tag_oid" ]]; then
+          target=$(git rev-parse --verify "${tag_oid}^{}")
+          if [[ "$GITHUB_SHA" != "$target" && "$GITHUB_SHA" != "$tag_oid" ]]; then
             echo "::error::The tag changed before validation. Leaving it untouched."
             exit 1
           fi
 
-          subject=$(git log -1 --format=%s "$commit")
+          # A known non-commit is invalid. A failed object lookup must stop cleanup.
+          kind=$(git cat-file -t "$target")
+          subject=''
+          if [[ "$kind" == commit ]]; then
+            subject=$(git log -1 --format=%s "$target")
+          fi
           if [[ "$tag" =~ ^v2\.[0-9]+\.[0-9]+$ && "$subject" == "chore(release): cut $tag" ]]; then
             git fetch --no-tags origin refs/heads/main
-            if git merge-base --is-ancestor "$commit" FETCH_HEAD; then
+            if git merge-base --is-ancestor "$target" FETCH_HEAD; then
               echo "Recognized stable v2 release on main."
               exit 0
             else
