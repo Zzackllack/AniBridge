@@ -1,5 +1,7 @@
 import xml.etree.ElementTree as ET
 
+import pytest
+
 
 def test_caps(client):
     resp = client.get("/torznab/api", params={"t": "caps"})
@@ -12,6 +14,25 @@ def test_search(client):
     assert resp.status_code == 200
     root = ET.fromstring(resp.text)
     assert root.find("channel") is not None
+
+
+@pytest.mark.parametrize(("apikey", "flag"), [(None, "none"), ("secret", "set")])
+def test_request_log_records_only_apikey_presence(client, monkeypatch, apikey, flag):
+    import app.api.torznab.api as torznab_api_mod
+
+    messages = []
+    monkeypatch.setattr(
+        torznab_api_mod.logger,
+        "debug",
+        lambda message, *args: messages.append(message.format(*args)),
+    )
+    params = {"t": "caps"}
+    if apikey is not None:
+        params["apikey"] = apikey
+    assert client.get("/torznab/api", params=params).status_code == 200
+    request_lines = [line for line in messages if line.startswith("Torznab request:")]
+    assert request_lines == [f"Torznab request: operation=caps, apikey={flag}"]
+    assert all("secret" not in line for line in messages)
 
 
 def test_tvsearch_happy_path(client, monkeypatch):
@@ -545,3 +566,46 @@ def test_tvsearch_season_search_limit_is_hard_item_cap(client, monkeypatch) -> N
     root = ET.fromstring(resp.text)
     items = root.findall("./channel/item")
     assert len(items) == 3
+
+
+def test_tvsearch_uses_redesigned_aniworld_index(client, monkeypatch):
+    """Reproduce #192 with only the index response and media availability stubbed."""
+    from types import SimpleNamespace
+
+    import app.api.torznab as tn
+    from app.utils import title_resolver
+
+    for cache in ("_cached_at", "_cached_indices", "_cached_alts"):
+        monkeypatch.setattr(title_resolver, cache, {})
+    monkeypatch.setattr(title_resolver, "CATALOG_SITES_LIST", ["aniworld.to"])
+    monkeypatch.setattr(title_resolver, "_PROVIDER_CACHE", {})
+    monkeypatch.setattr(
+        title_resolver,
+        "CATALOG_SITE_CONFIGS",
+        {"aniworld.to": {"alphabet_url": "https://aniworld.to/animes?by=alpha"}},
+    )
+
+    def fetch_listing(url, **kwargs):
+        assert url.endswith("/animes?by=alpha")
+        return SimpleNamespace(
+            text='<li class="series-item"><a href="/anime/naruto">Naruto</a></li>',
+            raise_for_status=lambda: None,
+        )
+
+    monkeypatch.setattr(title_resolver, "http_get", fetch_listing)
+    monkeypatch.setattr(
+        tn, "list_available_languages_cached", lambda *a, **kw: ["German Dub"]
+    )
+    monkeypatch.setattr(
+        tn,
+        "get_availability",
+        lambda *a, **kw: SimpleNamespace(
+            available=True, is_fresh=True, height=1080, vcodec="h264", provider="VOE"
+        ),
+    )
+    response = client.get("/torznab/api?t=tvsearch&q=naruto&season=1&ep=1")
+    assert response.status_code == 200
+    item = ET.fromstring(response.content).find("./channel/item")
+    assert item is not None
+    assert item.findtext("title").startswith("Naruto.S01E01.")
+    assert "aw_slug=naruto" in item.find("enclosure").get("url")

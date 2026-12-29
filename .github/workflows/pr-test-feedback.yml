@@ -9,8 +9,6 @@ on:
       - completed
 
 permissions:
-  actions: read
-  contents: read
   issues: write
 
 concurrency:
@@ -23,117 +21,31 @@ jobs:
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - name: Resolve workflow run context
-        id: context
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const pullRequest = context.payload.workflow_run.pull_requests?.[0];
-            core.setOutput('pr_number', pullRequest ? String(pullRequest.number) : '');
-            core.setOutput('conclusion', context.payload.workflow_run.conclusion || '');
-            core.setOutput('run_url', context.payload.workflow_run.html_url || '');
-            const workflowName = context.payload.workflow_run.name;
-            const isPylint = workflowName === 'QA / Pylint Score';
-            const isPytest = workflowName === 'QA / Tests';
-            if (!isPylint && !isPytest) {
-              throw new Error(`Unsupported QA workflow: ${workflowName}`);
-            }
-            core.setOutput('tool', isPylint ? 'Pylint' : 'Pytest');
-            core.setOutput('marker', `<!-- anibridge-pr-${isPylint ? 'pylint' : 'pytest'}-feedback -->`);
-
-            if (!pullRequest) {
-              core.setOutput('artifact_id', '');
-              return;
-            }
-
-            const { owner, repo } = context.repo;
-            const run_id = context.payload.workflow_run.id;
-            const artifactName = `${isPylint ? 'pylint' : 'pytest'}-output-pr-${pullRequest.number}`;
-            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
-              owner,
-              repo,
-              run_id,
-              per_page: 100,
-            });
-            const artifact = artifacts.find((item) => item.name === artifactName);
-            core.setOutput('artifact_id', artifact ? String(artifact.id) : '');
-
-      - name: Download QA output artifact
-        if: steps.context.outputs.conclusion == 'failure' && steps.context.outputs.artifact_id != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          ARTIFACT_ID: ${{ steps.context.outputs.artifact_id }}
-          TOOL: ${{ steps.context.outputs.tool }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh api \
-            -H "Accept: application/vnd.github+json" \
-            "/repos/${REPO}/actions/artifacts/${ARTIFACT_ID}/zip" > qa-output.zip
-          output_file="$(printf '%s' "${TOOL}" | tr '[:upper:]' '[:lower:]')-output.txt"
-          if ! unzip -p qa-output.zip "apps/api/${output_file}" > qa-output.txt; then
-            unzip -p qa-output.zip "${output_file}" > qa-output.txt
-          fi
-
-      - name: Build pull request feedback body
-        if: steps.context.outputs.pr_number != ''
-        env:
-          CONCLUSION: ${{ steps.context.outputs.conclusion }}
-          RUN_URL: ${{ steps.context.outputs.run_url }}
-          TOOL: ${{ steps.context.outputs.tool }}
-          MARKER: ${{ steps.context.outputs.marker }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          {
-            echo "${MARKER}"
-            echo "### ${TOOL} check ${CONCLUSION}"
-            echo
-            if [ "${CONCLUSION}" = "failure" ]; then
-              echo "${TOOL} failed for this pull request. The relevant output is included below."
-            else
-              echo "${TOOL} passed for this pull request."
-            fi
-            echo
-            echo "[Open the full workflow run](${RUN_URL})"
-            if [ "${CONCLUSION}" = "failure" ] && [ -s qa-output.txt ]; then
-              echo
-              echo "<details><summary>${TOOL} output</summary>"
-              echo
-              echo '```text'
-              python - <<'PY'
-          from pathlib import Path
-
-          output = Path("qa-output.txt").read_text(encoding="utf-8", errors="replace")
-          max_chars = 50000
-          if len(output) > max_chars:
-              print("(truncated to the last 50000 characters)")
-              print()
-              output = output[-max_chars:]
-          print(output.rstrip())
-          PY
-              echo '```'
-              echo
-              echo "</details>"
-            fi
-          } > comment-body.md
-
       - name: Sync pull request feedback comment
-        if: steps.context.outputs.pr_number != ''
-        uses: actions/github-script@v9
-        env:
-          COMMENT_MARKER: ${{ steps.context.outputs.marker }}
-          PR_NUMBER: ${{ steps.context.outputs.pr_number }}
-          CONCLUSION: ${{ steps.context.outputs.conclusion }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
-            const fs = require('node:fs');
+            const run = context.payload.workflow_run;
+            const pullRequest = run.pull_requests?.[0];
+            if (!pullRequest) return;
+
+            const isPylint = run.name === 'QA / Pylint Score';
+            const isPytest = run.name === 'QA / Tests';
+            if (!isPylint && !isPytest) {
+              throw new Error(`Unsupported QA workflow: ${run.name}`);
+            }
+            const tool = isPylint ? 'Pylint' : 'Pytest';
+            const marker = `<!-- anibridge-pr-${tool.toLowerCase()}-feedback -->`;
+            const shouldComment = run.conclusion === 'failure';
             const { owner, repo } = context.repo;
-            const issue_number = Number(process.env.PR_NUMBER);
-            const marker = process.env.COMMENT_MARKER;
-            const shouldComment = process.env.CONCLUSION === 'failure';
-            const body = fs.readFileSync('comment-body.md', 'utf8');
+            const issue_number = pullRequest.number;
+            // Logs and artifacts can contain pull request-controlled Markdown.
+            const body = [
+              marker,
+              `### ${tool} check failed`,
+              '',
+              `[Open the workflow run for logs and failure artifacts](${run.html_url})`,
+            ].join('\n');
 
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner,

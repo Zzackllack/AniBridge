@@ -200,3 +200,67 @@ def test_megakino_client_warns_for_preferred_provider_alias(monkeypatch):
             client.resolve_direct_url("slug", preferred_provider="VOE")
 
     assert any(item.category is DeprecationWarning for item in caught)
+
+
+def test_hosts_are_available_unless_backend_says_otherwise():
+    assert VideoHost(name="X", hints=("x",), resolver=lambda _u: None).is_available()
+
+
+def test_bridged_host_reports_removed_upstream_extractor(monkeypatch):
+    from app.hosts import bridge
+
+    monkeypatch.setattr(bridge, "prepare_aniworld_home", lambda: None)
+    monkeypatch.setattr(
+        bridge,
+        "_get_registry_extractor",
+        lambda name: None if name == "get_direct_link_from_streamtape" else len,
+    )
+
+    assert not host_registry.get_host("Streamtape").is_available()
+    assert host_registry.get_host("Filemoon").is_available()
+
+
+def test_bridged_host_availability_falls_back_to_provider_module(monkeypatch):
+    from app.hosts import bridge
+
+    class ProviderModule:
+        @staticmethod
+        def get_direct_link_from_filemoon(url: str) -> str:
+            return url
+
+    monkeypatch.setattr(bridge, "prepare_aniworld_home", lambda: None)
+    monkeypatch.setattr(bridge, "_get_registry_extractor", lambda _name: None)
+
+    def import_provider(name: str):
+        assert name == "aniworld.extractors.provider.filemoon"
+        return ProviderModule()
+
+    monkeypatch.setattr(bridge, "import_module", import_provider)
+    assert bridge.upstream_extractor_available("get_direct_link_from_filemoon")
+
+
+def test_unavailable_host_is_skipped_before_any_request(monkeypatch):
+    from app.core.downloader import episode as episode_module
+    from app.core.downloader.errors import ProviderUnavailableError
+
+    monkeypatch.setattr(
+        "app.hosts.streamtape.upstream_extractor_available", lambda _name: False
+    )
+
+    def _no_provider_data(**_kwargs):
+        raise AssertionError("unsupported host must not load provider data")
+
+    def _no_network(**_kwargs):
+        raise AssertionError("resolution must stop before any request")
+
+    monkeypatch.setattr(
+        "app.core.downloader.sto_source.fetch_episode_provider_data",
+        _no_provider_data,
+    )
+    monkeypatch.setattr(episode_module, "_get_direct_link_with_retries", _no_network)
+    episode = episode_module.build_episode(
+        slug="show", season=1, episode=1, site="s.to"
+    )
+
+    with pytest.raises(ProviderUnavailableError, match="installed aniworld"):
+        episode.get_direct_link("Streamtape", "German Dub")

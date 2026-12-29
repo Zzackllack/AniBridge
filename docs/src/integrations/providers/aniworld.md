@@ -33,15 +33,24 @@ Because branding and domains in this ecosystem can change quickly, treat these d
 
 ## What You Can Expect In AniBridge
 
-- AniBridge can resolve AniWorld series slugs from your Sonarr/Prowlarr queries.
+- Legacy mode resolves AniWorld series slugs from your Sonarr/Prowlarr queries
+  during each search.
+- Query mode searches previously collected AniWorld metadata. It uses canonical
+  episode mappings when the collector publishes them and native AniWorld
+  numbering otherwise.
 - Episode checks are performed per season/episode and language.
 - Release names are generated so *arr tools can parse episodes more reliably.
-- AniWorld specials (`/filme`) are handled with metadata-based mapping to reduce import mismatches.
+- AniWorld lists movies and specials under season zero. AniBridge uses metadata to match them to Sonarr episodes.
+
+AniBridge does not convert Sonarr "Anime/Absolute" requests into AniWorld
+seasons/episodes. Sonarr must send coordinates that match the source or a
+published mapping. See [Catalog Query Mode](/guide/catalog-query#numbering-and-id-matching).
 
 ## Practical Notes For Setup
 
 - Provider key in config: `aniworld.to`
-- Slugs typically follow: `/anime/stream/<slug>`
+- Current title links use `/anime/<slug>`. AniBridge still recognizes `/anime/stream/<slug>` in saved grabs and catalog records.
+- If you pinned `ANIWORLD_ALPHABET_URL` to the old `/animes-alphabet` page, remove the override or change the path to `/animes?by=alpha`.
 - AniBridge can pull title index data from a live alphabet URL or a local HTML fallback.
 - Default language candidates in AniBridge:
   - `German Dub`
@@ -69,6 +78,7 @@ Common environment variables:
 - `ANIWORLD_TITLES_REFRESH_HOURS`
 - `ANIWORLD_INSTALL_FOLDER` (defaults to `DATA_DIR/aniworld` for isolated
   upstream configuration)
+- `CATALOG_MODE=query` plus collector settings for metadata-backed search
 
 Related specials-mapping controls are documented in:
 

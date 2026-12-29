@@ -22,13 +22,14 @@ from app.config import (
     STO_BASE_URL,
 )
 from app.providers import get_provider
+from app.providers.aniworld.provider import ANIWORLD_SLUG_PATTERN, extract_aniworld_slug
 from app.providers.base import CatalogProvider
 
 configure_logger()
 
 # Site-specific regex patterns for slug extraction
 HREF_PATTERNS: Dict[str, re.Pattern[str]] = {
-    "aniworld.to": re.compile(r"/anime/stream/([^/?#]+)"),
+    "aniworld.to": ANIWORLD_SLUG_PATTERN,
     "s.to": re.compile(r"/serie/([^/?#]+)"),
     "megakino": re.compile(r"/(?:serials|films)/\d+-([^./?#]+)"),
 }
@@ -88,17 +89,24 @@ def _extract_slug(href: object, site: str = "aniworld.to") -> Optional[str]:
         Megakino URLs commonly use paths like /serials/<id>-<slug>.html or /films/<id>-<slug>.html.
     """
     global _extracted_any, _no_slug_warned
-    pattern = HREF_PATTERNS.get(site, HREF_PATTERNS["aniworld.to"])
     href_text = str(href) if href is not None else ""
-    m = pattern.search(href_text)
+    if site in HREF_PATTERNS and site != "aniworld.to":
+        pattern = HREF_PATTERNS[site]
+        match = pattern.search(href_text)
+        slug = match.group(1) if match else None
+    else:
+        slug = extract_aniworld_slug(
+            href_text,
+            base_url=CATALOG_SITE_CONFIGS.get("aniworld.to", {}).get("base_url"),
+        )
 
-    if m:
+    if slug:
         if not _extracted_any:
             logger.debug(
                 "Slug extraction: first successful match found; further matches will not be logged."
             )
             _extracted_any = True
-        return m.group(1)
+        return slug
     else:
         if not _no_slug_warned:
             logger.warning(
@@ -253,6 +261,11 @@ def _parse_index_and_alts(
     Returns:
         Tuple[Dict[str, str], Dict[str, List[str]]]: A tuple where the first element is a mapping from slug to display title, and the second element maps slug to a list of alternative titles. When a display title is present it will be included as the first element of its alternatives list.
     """
+    if site == "aniworld.to":
+        from app.providers.aniworld import get_provider as aniworld_provider
+
+        return aniworld_provider().parse_index_and_alts(html_text)
+
     soup = BeautifulSoup(html_text, "html.parser")
     idx: Dict[str, str] = {}
     alts: Dict[str, List[str]] = {}

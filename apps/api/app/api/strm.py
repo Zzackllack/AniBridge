@@ -538,6 +538,40 @@ async def _fetch_with_refresh(
     raise HTTPException(status_code=502, detail="upstream request failed")
 
 
+def _content_range_total(value: str | None) -> int | None:
+    """Return the complete representation length from a Content-Range value."""
+    if not value:
+        return None
+    unit, sep, span = value.strip().partition(" ")
+    _, slash, total = span.partition("/")
+    if sep != " " or unit.lower() != "bytes" or not slash or not total.isdigit():
+        return None
+    return int(total)
+
+
+async def _head_probe_response(
+    response: httpx.Response, *, fallback: bool, client_ranged: bool
+) -> Response:
+    """Build an empty HEAD response from a probe without reading its body."""
+    try:
+        status_code = response.status_code
+        filtered = _filter_headers(response.headers)
+        _ensure_content_type(filtered, "application/octet-stream")
+        if fallback and not client_ranged and status_code == 206:
+            total = _content_range_total(response.headers.get("content-range"))
+            filtered = {
+                key: value
+                for key, value in filtered.items()
+                if key.lower() not in ("content-range", "content-length")
+            }
+            status_code = 200
+            if total is not None:
+                filtered["Content-Length"] = str(total)
+    finally:
+        await response.aclose()
+    return Response(content=b"", status_code=status_code, headers=filtered)
+
+
 async def _handle_head(
     session: Session,
     identity: StrmIdentity,
@@ -560,6 +594,7 @@ async def _handle_head(
     response, _url = await _fetch_with_refresh(
         session, identity, method="HEAD", headers=headers
     )
+    client_ranged = any(key.lower() == "range" for key in headers)
     if response.status_code in (405, 501):
         await response.aclose()
         fallback_headers = dict(headers)
@@ -567,11 +602,12 @@ async def _handle_head(
         response, _url = await _fetch_with_refresh(
             session, identity, method="GET", headers=fallback_headers
         )
-        await response.aread()
-    filtered = _filter_headers(response.headers)
-    _ensure_content_type(filtered, "application/octet-stream")
-    await response.aclose()
-    return Response(content=b"", status_code=response.status_code, headers=filtered)
+        return await _head_probe_response(
+            response, fallback=True, client_ranged=client_ranged
+        )
+    return await _head_probe_response(
+        response, fallback=False, client_ranged=client_ranged
+    )
 
 
 @router.api_route("/strm/stream", methods=["GET", "HEAD"])
@@ -667,6 +703,7 @@ async def _proxy_head(url: str, *, headers: Mapping[str, str]) -> Response:
         HTTPException: With status code 502 if the upstream request fails.
     """
     logger.trace("Handling STRM proxy HEAD request")
+    client_ranged = any(key.lower() == "range" for key in headers)
     try:
         response = await _open_upstream(url, method="HEAD", headers=headers)
     except httpx.RequestError as exc:
@@ -681,11 +718,12 @@ async def _proxy_head(url: str, *, headers: Mapping[str, str]) -> Response:
             raise HTTPException(
                 status_code=502, detail="upstream request failed"
             ) from exc
-        await response.aread()
-    filtered = _filter_headers(response.headers)
-    _ensure_content_type(filtered, "application/octet-stream")
-    await response.aclose()
-    return Response(content=b"", status_code=response.status_code, headers=filtered)
+        return await _head_probe_response(
+            response, fallback=True, client_ranged=client_ranged
+        )
+    return await _head_probe_response(
+        response, fallback=False, client_ranged=client_ranged
+    )
 
 
 @router.api_route("/strm/proxy", methods=["GET", "HEAD"])
@@ -695,7 +733,7 @@ async def strm_proxy(request: Request, path_hint: str = ""):
     Proxy an arbitrary upstream URL, returning either a rewritten HLS playlist or a streamed proxy response.
 
     Parameters:
-        path_hint (str): Optional path hint used for logging to indicate the proxied resource path.
+        path_hint (str): Optional path hint; only its presence is logged so upstream resource names stay private.
 
     Returns:
         Response or StreamingResponse: If the upstream response is an HLS playlist, returns a Response with the rewritten playlist and appropriate Content-Type and Content-Length. Otherwise returns a StreamingResponse that streams the upstream bytes with filtered headers and the upstream status code.
@@ -721,7 +759,7 @@ async def strm_proxy(request: Request, path_hint: str = ""):
     logger.info(
         "STRM proxy upstream={} hint={}",
         _redact_upstream(upstream_url),
-        path_hint or "<none>",
+        "present" if path_hint else "<none>",
     )
 
     if request.method == "HEAD":

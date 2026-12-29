@@ -33,10 +33,21 @@ Because source reliability in this area is inconsistent, this page focuses on wh
 
 ## What You Can Expect In AniBridge
 
-- AniBridge can load title/slug data from Megakino sitemaps.
-- It can resolve slugs for movie and serial pages.
-- Search uses a Megakino-native strategy.
+- Legacy mode loads title/slug data from Megakino sitemaps and resolves slugs for
+  movie and serial pages.
+- Legacy Megakino is search-only: queries must provide a slug or a Megakino URL
+  containing one.
+- Query mode collects movie details under `/films/`. You can search collected
+  movies by name. Series pages in a sitemap do not imply query-mode support.
+- Verify the provider origin before enabling query mode. If the sitemap redirects
+  to a different domain, collection stops at that boundary. After verifying the
+  new origin, update the worker's `providers.megakino` and the local API's
+  `MEGAKINO_BASE_URL` together. Existing search results can outlive a domain
+  change and do not guarantee that a grab will resolve.
 - AniBridge attempts direct provider URL resolution and uses fallback behavior when needed.
+
+Query mode is advanced and operator-configured; media downloads remain local. See
+[Catalog Query Mode](/guide/catalog-query).
 
 ## Practical Notes For Setup
 
@@ -64,6 +75,7 @@ Common environment variables:
 - `MEGAKINO_BASE_URL`
 - `MEGAKINO_TITLES_REFRESH_HOURS`
 - `MEGAKINO_DOMAIN_CHECK_INTERVAL_MIN`
+- Query mode: `CATALOG_MODE=query` plus collector settings
 
 See [Environment](/api/environment) for full definitions.
 

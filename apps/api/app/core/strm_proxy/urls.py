@@ -50,7 +50,6 @@ def _build_url(path: str, params: Mapping[str, str]) -> str:
     Returns:
         str: Absolute URL under the configured STRM public base, including a query string when `params` is non-empty.
     """
-    logger.trace("Building STRM proxy URL for {}", path)
     base = _require_public_base()
     base_with_slash = base + "/"
     full = urljoin(base_with_slash, path.lstrip("/"))
@@ -72,9 +71,7 @@ def is_already_proxied(url: str) -> bool:
     if not base:
         return False
     base = base.rstrip("/") + "/"
-    is_proxied = url.startswith(base + "strm/")
-    logger.trace("URL already proxied? {} -> {}", url, is_proxied)
-    return is_proxied
+    return url.startswith(base + "strm/")
 
 
 def build_stream_url(identity: StrmIdentity) -> str:
@@ -113,7 +110,6 @@ def build_proxy_url(upstream_url: str) -> str:
     Returns:
         str: The STRM proxy URL. Returns `upstream_url` unchanged when it already points to the STRM proxy; otherwise returns a proxy endpoint URL that includes authentication parameters and the original URL as the `u` query parameter.
     """
-    logger.trace("Building STRM proxy URL for {}", upstream_url)
     if is_already_proxied(upstream_url):
         return upstream_url
     parsed = urlsplit(upstream_url)

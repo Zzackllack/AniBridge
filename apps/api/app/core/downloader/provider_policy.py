@@ -16,6 +16,7 @@ from .errors import (
 )
 
 _MAX_HTTP_REDIRECTS = 8
+_CREDENTIAL_HEADERS = {"cookie", "authorization", "proxy-authorization"}
 
 
 def describe_url(url: str) -> str:
@@ -34,8 +35,20 @@ def looks_like_verification_page(html: str) -> bool:
         ("cf-turnstile", "verify you are human"),
         ("stream wird vorbereitet", "captcha"),
         ("challenge-platform", "cf-turnstile-response"),
+        ("framebridge", "window.parent.postmessage"),
+        ("/.well-known/ddos-guard/", "checking your browser"),
     )
-    return any(first in lowered and second in lowered for first, second in marker_pairs)
+    if any(first in lowered and second in lowered for first, second in marker_pairs):
+        return True
+    # Player pages also include challenge scripts and hidden modal controls.
+    # Only treat the standalone interstitial titles as sufficient evidence.
+    page_markers = (
+        "<title>ddos-guard",
+        "<title>just a moment",
+        "<title>attention required! | cloudflare",
+        "<title>stream wird vorbereitet",
+    )
+    return any(marker in lowered for marker in page_markers)
 
 
 def _resolve_public_addresses(host: str, port: int) -> tuple[str, ...]:
@@ -223,6 +236,8 @@ def fetch_verified_response(
     """Fetch a URL with verified TLS and a bounded, SSRF-safe redirect chain."""
     current_url = url
     expected_origin = allowed_origin.rstrip("/") if allowed_origin else None
+    hop_headers = headers or {}
+    previous_origin = None
 
     for _redirect_number in range(_MAX_HTTP_REDIRECTS + 1):
         if expected_origin and describe_url(current_url) != expected_origin:
@@ -232,13 +247,22 @@ def fetch_verified_response(
                 host=urlparse(current_url).hostname,
             )
         host, port, address = _validate_request_url(current_url, stage=stage)
+        origin = (host, port)
+        if previous_origin is not None and previous_origin != origin:
+            # Never restore credentials, even if a later hop returns to the site.
+            hop_headers = {
+                name: value
+                for name, value in hop_headers.items()
+                if name.lower() not in _CREDENTIAL_HEADERS
+            }
+        previous_origin = origin
         try:
             response = _request_pinned_https(
                 current_url,
                 address=address,
                 hostname=host,
                 port=port,
-                headers=headers or {},
+                headers=hop_headers,
                 timeout_seconds=timeout_seconds,
             )
         except requests.RequestException as exc:

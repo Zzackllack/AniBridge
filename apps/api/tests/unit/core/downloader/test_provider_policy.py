@@ -167,6 +167,33 @@ def test_fetch_verified_response_classifies_terminal_source(status_code, monkeyp
         )
 
 
+def test_detects_ddos_guard_and_cloudflare_challenge_pages() -> None:
+    assert provider_policy.looks_like_verification_page(
+        "<title>DDoS-Guard</title><script src='/.well-known/ddos-guard/check.js'></script>"
+    )
+    assert provider_policy.looks_like_verification_page(
+        "<title>Just a moment...</title><div id='challenge-running'></div>"
+    )
+    assert provider_policy.looks_like_verification_page(
+        "<title>Stream wird vorbereitet...</title>"
+    )
+
+
+def test_player_prepare_controls_on_valid_episode_are_not_a_challenge() -> None:
+    html = """
+    <div id="playerPrepareModal" data-turnstile-sitekey="site-key"
+         data-altcha-challenge-url="https://aniworld.to/api/inline/verify-init">
+      <h5 id="playerPrepareModalLabel">Video wird vorbereitet...</h5>
+      <form id="player-prepare-form" action="/r">
+        <div id="player-prepare-turnstile"></div>
+        <div id="player-prepare-altcha"></div>
+      </form>
+    </div>
+    <button data-play-url="/r?t=abc" data-provider-name="VOE"></button>
+    """
+    assert not provider_policy.looks_like_verification_page(html)
+
+
 def test_challenge_script_on_valid_page_is_not_a_false_positive(monkeypatch):
     html = "<script src='https://challenges.cloudflare.com/turnstile.js'></script><video></video>"
     monkeypatch.setattr(
@@ -296,3 +323,60 @@ def _reject_private_address(host: str) -> tuple[str, ...]:
     if host == "127.0.0.1":
         raise ValueError("private")
     return ("93.184.216.34",)
+
+
+@pytest.mark.parametrize("destination", ["catalog.example:8443", "host.example"])
+def test_redirect_drops_credentials_permanently_on_origin_change(
+    monkeypatch, destination: str
+) -> None:
+    seen = []
+    hops = iter(
+        [
+            "https://CATALOG.example:443/second",
+            f"https://{destination}/third",
+            "https://catalog.example/last",
+        ]
+    )
+
+    def request(url: str, *, headers, **kwargs) -> FakeResponse:
+        seen.append(dict(headers))
+        if location := next(hops, None):
+            return FakeResponse(302, url, headers={"Location": location})
+        return FakeResponse(200, url)
+
+    monkeypatch.setattr(provider_policy, "_request_pinned_https", request)
+    public = {"User-Agent": "AniBridge"}
+    original = {
+        **public,
+        "Cookie": "a=b",
+        "AUTHORIZATION": "Bearer example",
+        "Proxy-Authorization": "example",
+    }
+    provider_policy.fetch_verified_response(
+        "https://catalog.example/first",
+        stage="redirect",
+        timeout_seconds=4,
+        headers=original,
+    )
+    assert seen == [original, original, public, public]
+
+
+@pytest.mark.parametrize(
+    ("body", "blocked"),
+    [
+        (
+            "<script>window.parent.postMessage({type:'frameBridge'}, origin)</script>",
+            True,
+        ),
+        ('<script src="/frameBridge.js"></script>', False),
+        (
+            'Checking your browser<script src="/.well-known/ddos-guard/check.js"></script>',
+            True,
+        ),
+        ('<script src="/.well-known/ddos-guard/check.js"></script>', False),
+    ],
+)
+def test_redirect_gate_requires_more_than_a_script_reference(
+    body: str, blocked: bool
+) -> None:
+    assert provider_policy.looks_like_verification_page(body) is blocked

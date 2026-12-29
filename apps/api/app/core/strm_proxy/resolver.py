@@ -39,11 +39,7 @@ def resolve_direct_url(identity: StrmIdentity) -> tuple[str, str | None]:
                 direct_url, provider_used = client.resolve_direct_url(
                     slug=slug, preferred_host=prov_name
                 )
-                logger.debug(
-                    "Megakino resolved direct URL provider={} url={}",
-                    provider_used,
-                    direct_url,
-                )
+                logger.debug("Megakino resolved direct URL provider={}", provider_used)
                 return direct_url, provider_used
             except Exception as exc:
                 last_error = exc

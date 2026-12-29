@@ -37,6 +37,39 @@ def test_build_episode_accepts_season_zero_for_movies(stub_aniworld_parser):
     assert episode.link.endswith("/anime/stream/kaguya-sama-love-is-war/filme/film-1")
 
 
+def test_build_episode_accepts_current_aniworld_episode_links():
+    import importlib
+
+    episode_module = importlib.import_module("app.core.downloader.episode")
+
+    episode = episode_module.build_episode(
+        link="https://aniworld.to/anime/naruto/staffel-1/episode-1",
+        site="aniworld.to",
+    )
+    movie = episode_module.build_episode(
+        link="https://aniworld.to/anime/naruto/staffel-0/episode-6",
+        site="aniworld.to",
+    )
+
+    assert (episode.slug, episode.season, episode.episode) == ("naruto", 1, 1)
+    assert (movie.slug, movie.season, movie.episode) == ("naruto", 0, 6)
+    assert episode.link.endswith("/anime/stream/naruto/staffel-1/episode-1")
+    assert movie.link.endswith("/anime/stream/naruto/filme/film-6")
+
+
+def test_build_episode_accepts_legacy_aniworld_film_links():
+    import importlib
+
+    episode_module = importlib.import_module("app.core.downloader.episode")
+
+    episode = episode_module.build_episode(
+        link="https://aniworld.to/anime/stream/kaguya/filme/film-4",
+        site="aniworld.to",
+    )
+
+    assert (episode.slug, episode.season, episode.episode) == ("kaguya", 0, 4)
+
+
 def test_build_episode_supports_aniworld_v4_api(monkeypatch):
     import importlib
     import sys

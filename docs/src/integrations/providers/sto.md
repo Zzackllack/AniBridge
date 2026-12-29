@@ -33,10 +33,15 @@ For users, this history is useful context: domain changes, blocks, or infrastruc
 
 ## What You Can Expect In AniBridge
 
-- AniBridge can resolve S.to slugs from your queries.
+- Legacy mode resolves S.to slugs from your queries.
+- Query mode searches previously collected S.to metadata and uses canonical
+  episode mappings when the collector publishes them.
 - It can target episodes by `(slug, season, episode)`.
 - It parses available hosters and language variants from episode pages.
 - It uses this data to build Torznab items and download jobs.
+
+Query mode is advanced and operator-configured; it keeps media downloads local.
+See [Catalog Query Mode](/guide/catalog-query).
 
 ## Practical Notes For Setup
 
@@ -58,9 +63,11 @@ AniBridge includes S.to-specific parsing for episode pages. In practical terms, 
 
 Episode metadata is fetched only from the configured `STO_BASE_URL`, with TLS
 verification and bounded redirects. AniBridge does not inherit upstream's
-automatic mirror or raw-IP fallback. If Serienstream returns a CAPTCHA or
-Turnstile document, the request fails with a verification-required error;
-interactive browser solving is not part of the default runtime.
+automatic mirror or raw-IP fallback. A search can succeed even when a download
+requires verification. If Serienstream sends the player to a verification
+dialog or a host returns a browser challenge, AniBridge stops the download and
+reports that verification is required. The default runtime cannot complete
+that interactive step.
 
 ## Configuration
 
@@ -71,6 +78,7 @@ Common environment variables:
 - `STO_ALPHABET_URL`
 - `STO_ALPHABET_HTML`
 - `STO_TITLES_REFRESH_HOURS`
+- Query mode: `CATALOG_MODE=query` plus collector settings
 
 See [Environment](/api/environment) for full definitions.
 

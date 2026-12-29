@@ -9,6 +9,7 @@ from fastapi import HTTPException
 # Defer logger configuration to application startup
 
 from sqlmodel import SQLModel, Field, Session, create_engine, select, Column, JSON
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import registry as sa_registry
 from sqlalchemy.pool import NullPool
 
@@ -165,7 +166,8 @@ class ClientTask(ModelBase, table=True):
 
 
 # ---------------- Engine and Session utilities
-DATABASE_URL = f"sqlite:///{(DATA_DIR / 'anibridge_jobs.db').as_posix()}"
+# Keep literal filenames out of URL parsing and ConfigParser interpolation.
+DATABASE_URL = URL.create("sqlite", database=str(DATA_DIR / "anibridge_jobs.db"))
 logger.debug(f"DATABASE_URL: {DATABASE_URL}")
 
 engine = create_engine(
@@ -174,8 +176,6 @@ engine = create_engine(
     poolclass=NullPool,  # ensure connections are closed when sessions end
 )
 logger.debug("SQLModel engine created.")
-
-MIGRATION_BASE_REVISION = "20260203_0001"
 
 
 def _get_alembic_config() -> "Config":
@@ -196,54 +196,39 @@ def _get_alembic_config() -> "Config":
         config = Config()
 
     migrations_path = Path(__file__).resolve().parent / "migrations"
-    config.set_main_option("script_location", str(migrations_path))
-    config.set_main_option("sqlalchemy.url", DATABASE_URL)
+    config.set_main_option("script_location", str(migrations_path).replace("%", "%%"))
+    # Keep startup migrations on the same database we inspected and backed up.
+    # DATABASE_URL remains an Alembic CLI override, not a second startup target.
+    config.attributes["database_url"] = DATABASE_URL
     return config
 
 
 def apply_migrations() -> None:
+    from contextlib import closing
+    from catalog_core.files import ProcessLock
+
+    # Hold ownership across preflight, backup and migration. A second startup
+    # must not inspect one revision and back up another process's partial work.
+    with closing(ProcessLock(DATA_DIR / "anibridge_jobs.db.migration.lock")):
+        _apply_migrations()
+
+
+def _apply_migrations() -> None:
     """
     Apply Alembic migrations, including a bootstrap step for legacy databases
     that predate Alembic versioning.
     """
     from alembic import command
-    from sqlalchemy import inspect
 
     logger.debug("Applying DB migrations.")
     try:
+        from app.db.preflight import backup_before_upgrade
+
+        legacy_stamp = backup_before_upgrade(DATA_DIR / "anibridge_jobs.db")
         config = _get_alembic_config()
-        inspector = inspect(engine)
-        tables = set(inspector.get_table_names())
-        has_version = "alembic_version" in tables
-        data_tables = tables - {"alembic_version"}
-
-        if not has_version:
-            if not tables:
-                command.upgrade(config, "head")
-                logger.success("Database created via Alembic migrations.")
-                return
-
-            logger.info("Legacy database detected; stamping base revision.")
-            command.stamp(config, MIGRATION_BASE_REVISION)
-        else:
-            with engine.begin() as conn:
-                rows = conn.exec_driver_sql(
-                    "SELECT version_num FROM alembic_version"
-                ).fetchall()
-            versions = [row[0] for row in rows if row and row[0]]
-            if not versions:
-                if data_tables:
-                    logger.info(
-                        "Alembic version table is empty; stamping base revision "
-                        "for legacy database."
-                    )
-                    command.stamp(config, MIGRATION_BASE_REVISION)
-                else:
-                    logger.info(
-                        "Alembic version table is empty with no data tables; "
-                        "treating as fresh database."
-                    )
-
+        if legacy_stamp is not None:
+            logger.info("Stamping validated legacy database at {}.", legacy_stamp)
+            command.stamp(config, legacy_stamp)
         command.upgrade(config, "head")
         logger.success("Database migrations complete.")
     except Exception as e:
@@ -348,9 +333,16 @@ def update_job(session: Session, job_id: str, **fields: Any) -> Optional[Job]:
 
 def cleanup_dangling_jobs(session: Session) -> int:
     logger.debug("Cleaning up dangling jobs (queued/downloading) on startup.")
-    rows = session.exec(
-        select(Job).where(Job.status.in_(["queued", "downloading"]))
-    ).all()  # type: ignore
+    from sqlalchemy import inspect, text
+
+    statement = select(Job).where(Job.status.in_(["queued", "downloading"]))
+    if inspect(session.connection()).has_table("durable_request"):
+        # Durable jobs recover through their lease/generation state, never the
+        # historical blanket "restart means failed" cleanup.
+        statement = statement.where(
+            text("NOT EXISTS (SELECT 1 FROM durable_request d WHERE d.job_id=job.id)")
+        )
+    rows = session.exec(statement).all()
     if not rows:
         logger.info("No dangling jobs found to clean up.")
     for j in rows:

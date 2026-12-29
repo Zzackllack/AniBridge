@@ -31,7 +31,6 @@ def _rewrite_uri_attr(
     Returns:
         str: The input line with each `URI` attribute replaced by its resolved and rewritten URI, preserving whether the original attribute used quotes.
     """
-    logger.trace("Rewriting HLS tag URI in line: {}", line.strip())
 
     def _replace(match: re.Match[str]) -> str:
         """
@@ -71,7 +70,6 @@ def rewrite_hls_playlist(
     Returns:
         str: The playlist text with all URI-bearing tags and standalone URI lines rewritten; preserves the original trailing newline when present.
     """
-    logger.debug("Rewriting HLS playlist from {}", base_url)
     if not playlist_text:
         return playlist_text
 
@@ -92,7 +90,6 @@ def rewrite_hls_playlist(
             continue
 
         abs_uri = urljoin(base_url, stripped)
-        logger.trace("Rewriting HLS URI line: {}", stripped)
         out_lines.append(rewrite_url(abs_uri))
 
     result = "\n".join(out_lines)

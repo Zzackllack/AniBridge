@@ -7,7 +7,7 @@ import time
 import re
 
 import requests.exceptions
-from bs4 import BeautifulSoup  # type: ignore
+from bs4 import BeautifulSoup, Tag  # type: ignore
 from loguru import logger
 
 from app.utils.http_client import get as http_get
@@ -77,6 +77,9 @@ class CatalogProvider:
             return match.group(1)
         return None
 
+    def _index_aliases(self, anchor: Tag, title: str) -> str:
+        return str(anchor.get("data-alternative-title") or "").strip()
+
     def parse_index_and_alts(
         self, html_text: str
     ) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
@@ -106,13 +109,7 @@ class CatalogProvider:
                 continue
 
             title = (anchor.get_text() or "").strip()
-            # Extract data-alternative-title attribute safely, consistent with title_resolver.py
-            alt_attr = anchor.get("data-alternative-title")  # type: ignore
-            alt_raw = ""
-            if alt_attr is not None:
-                # Convert to string before stripping to avoid errors if the
-                # attribute value is not already a string.
-                alt_raw = str(alt_attr).strip()
+            alt_raw = self._index_aliases(anchor, title)
             alt_list: List[str] = []
             if alt_raw:
                 for piece in alt_raw.split(","):
