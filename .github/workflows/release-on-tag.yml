@@ -27,22 +27,27 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF#refs/tags/}"
-          tagged_subject="$(git log -1 --format=%s "${GITHUB_REF}^{commit}")"
-          expected_subject="chore(release): cut ${tag}"
-
-          if [ "${tagged_subject}" = "${expected_subject}" ]; then
-            if [[ ! "$tag" =~ ^v2\.[0-9]+\.[0-9]+$ ]] ||
-               ! git merge-base --is-ancestor "${GITHUB_REF}^{commit}" refs/remotes/origin/main; then
-              echo "::error::Expected a v2 release commit on main. Inspect the tag before proceeding."
-              exit 1
-            fi
-            echo "Recognized stable v2 release on main."
-            exit 0
+          tag_oid=$(git rev-parse --verify "$GITHUB_REF")
+          commit=$(git rev-parse --verify "${tag_oid}^{commit}")
+          if [[ "$GITHUB_SHA" != "$commit" && "$GITHUB_SHA" != "$tag_oid" ]]; then
+            echo "::error::The tag changed before validation. Leaving it untouched."
+            exit 1
           fi
 
-          # Never remove a replacement tag if the ref moved during this run.
-          git push --force-with-lease="$GITHUB_REF:$(git rev-parse "$GITHUB_REF")" origin ":$GITHUB_REF"
+          subject=$(git log -1 --format=%s "$commit")
+          if [[ "$tag" =~ ^v2\.[0-9]+\.[0-9]+$ && "$subject" == "chore(release): cut $tag" ]]; then
+            git fetch --no-tags origin refs/heads/main
+            if git merge-base --is-ancestor "$commit" FETCH_HEAD; then
+              echo "Recognized stable v2 release on main."
+              exit 0
+            else
+              status=$?
+              # Only exit 1 proves non-ancestry. Never delete on a Git error.
+              if [[ "$status" != 1 ]]; then exit "$status"; fi
+            fi
+          fi
 
-          echo "Release tags must be created by the 'Release / Cut Release' workflow on main."
-          echo "Manual pushes of v* tags are not a supported release path."
+          # Lease the exact object we inspected, including annotated tags.
+          git push --force-with-lease="$GITHUB_REF:$tag_oid" origin ":$GITHUB_REF"
+          echo "::error::Removed invalid release tag. Use Release / Cut Release on main for v2."
           exit 1
