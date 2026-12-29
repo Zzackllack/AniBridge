@@ -57,3 +57,12 @@ Maintenance notice
 
 - This guide and the specification directories are not development journals.
 - Update `AGENTS.md` and the relevant `internal/agents/*` files whenever changes would make agent guidance outdated.
+
+## Household v3 previews
+
+- Keep [AIO and split instructions](docs/src/guide/household.md) aligned with
+  both pull-only Compose files in `docker/`. They intentionally share volume
+  names for stopped upgrades. Use fresh project names for acceptance.
+- `docker/household` is packaged in all three images. Retain the standalone
+  API and worker entrypoints for legacy and remote use. Never copy test-only
+  upstream hooks into a runtime image.

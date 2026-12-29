@@ -288,6 +288,7 @@ export default defineConfig({
           items: [
             { text: "Overview", link: "/guide/overview" },
             { text: "Quickstart", link: "/guide/quickstart" },
+            { text: "Self-host v3 preview", link: "/guide/household" },
             { text: "Configuration", link: "/guide/configuration" },
             {
               text: "Catalog Query Mode (Advanced)",
