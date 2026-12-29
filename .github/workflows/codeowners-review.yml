@@ -39,11 +39,19 @@ jobs:
 
             // Read the committed blob without following a symlink from a PR.
             const { execFileSync } = require('node:child_process');
-            const raw = execFileSync('git', ['show', 'HEAD:' + codeownersPath], { encoding: 'utf8' });
-            const invalidLines = [];
+            const blob = 'HEAD:' + codeownersPath;
+            const maxBytes = 3 * 1024 * 1024;
+            if (Number(execFileSync('git', ['cat-file', '-s', blob])) >= maxBytes) {
+              throw new Error('CODEOWNERS must be under 3 MB.');
+            }
+            const raw = execFileSync('git', ['cat-file', 'blob', blob], {
+              encoding: 'utf8',
+              maxBuffer: maxBytes,
+            });
             const invalidOwners = [];
             const unresolvedOwners = [];
-            const rules = [];
+            const uniqueOwners = new Map();
+            let hasRules = false;
             const ownerTokenRe = /^(?:@[A-Za-z0-9](?:[A-Za-z0-9-]*)(?:\/[A-Za-z0-9_.-]+)?|[^\s@]+@[^\s@]+\.[^\s@]+)$/;
             const emailTokenRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -56,37 +64,20 @@ jobs:
             };
 
             for (const [index, line] of raw.split(/\r?\n/).entries()) {
-              const trimmed = line.trim();
-              if (!trimmed || trimmed.startsWith('#')) {
-                continue;
-              }
+              const trimmed = line.replace(/(^|\s)#.*$/, '').trim();
+              if (!trimmed) continue;
 
-              const tokens = trimmed.split(/\s+/);
-              if (tokens.length < 2) {
-                invalidLines.push(index + 1);
-                continue;
-              }
-
-              rules.push({
-                lineNumber: index + 1,
-                pattern: tokens[0],
-                owners: tokens.slice(1),
-              });
-            }
-
-            if (rules.length === 0) {
-              throw new Error('CODEOWNERS contains no ownership rules.');
-            }
-            const uniqueOwners = new Map();
-            for (const rule of rules) {
-              for (const ownerRef of rule.owners) {
-                if (!uniqueOwners.has(ownerRef)) {
-                  uniqueOwners.set(ownerRef, {
-                    owner: ownerRef,
-                    lineNumber: rule.lineNumber,
-                  });
+              // A pattern alone clears owners inherited from earlier matches.
+              hasRules = true;
+              const [, ...owners] = trimmed.split(/\s+/);
+              for (const owner of owners) {
+                if (!uniqueOwners.has(owner)) {
+                  uniqueOwners.set(owner, { owner, lineNumber: index + 1 });
                 }
               }
+            }
+            if (!hasRules) {
+              throw new Error('CODEOWNERS contains no ownership rules.');
             }
 
             const resolveOwner = async (entry) => {
@@ -140,11 +131,6 @@ jobs:
             }
 
             const findings = [];
-            if (invalidLines.length > 0) {
-              findings.push(
-                `- \`${codeownersPath}\` has malformed rule lines: ${invalidLines.join(', ')}.`,
-              );
-            }
             if (invalidOwners.length > 0) {
               findings.push('- The following owner references are malformed:');
               for (const entry of invalidOwners) {
