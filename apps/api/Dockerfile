@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # --- Stage 1: Build dependencies ---
-FROM python:3.14-slim AS base
+FROM python:3.15-slim AS base
 
 WORKDIR /app
 
