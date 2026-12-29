@@ -3,6 +3,14 @@
 Thank you for your interest in improving AniBridge! The following guidelines will help you get
 started.
 
+## Choosing a branch
+
+Start new work from `v3` and target `v3` in your pull request. For a stable v2
+fix, branch from `main` and target `main`. Bring applicable fixes forward to
+`v3` in a separate PR. Keep each PR independently reviewable. For dependent
+changes, use a [GitHub stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests)
+with the bottom PR targeting the intended branch.
+
 ## Code of Conduct
 
 Please read and adhere to our [Code of Conduct](CODE_OF_CONDUCT.md).
@@ -90,8 +98,9 @@ Conventions and tips you should follow when editing the CODEOWNERS file:
 - Only `CODEOWNERS`, `.github/CODEOWNERS`, or `docs/CODEOWNERS` are recognized by GitHub.
 - Use @org/team for teams.
 
-External contributors who are not listed receive an informational pull request comment. The
-CODEOWNERS check only blocks malformed rules or owner references that GitHub cannot resolve.
+The read-only PR checks report invalid titles and ownership rules in the Checks tab.
+The ownership check validates the proposed file. Required reviews still use the
+base branch's owners.
 
 ## Pull Request Process
 

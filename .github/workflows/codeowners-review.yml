@@ -1,7 +1,7 @@
 name: CQ / CODEOWNERS
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - reopened
@@ -10,8 +10,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
-  pull-requests: read
 
 concurrency:
   group: codeowners-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -23,19 +21,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Validate CODEOWNERS coverage
-        id: validate
-        continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        env:
-          COMMENT_MARKER: "<!-- anibridge-pr-codeowners-validation -->"
         with:
           script: |
             const fs = require('node:fs');
-            const { owner, repo } = context.repo;
-            const issue_number = context.payload.pull_request.number;
             const candidates = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'];
 
             const codeownersPath = candidates.find((candidate) => fs.existsSync(candidate));
@@ -43,7 +37,9 @@ jobs:
               throw new Error('No CODEOWNERS file found in .github/, repo root, or docs/.');
             }
 
-            const raw = fs.readFileSync(codeownersPath, 'utf8');
+            // Read the committed blob without following a symlink from a PR.
+            const { execFileSync } = require('node:child_process');
+            const raw = execFileSync('git', ['show', 'HEAD:' + codeownersPath], { encoding: 'utf8' });
             const invalidLines = [];
             const invalidOwners = [];
             const unresolvedOwners = [];
@@ -78,6 +74,9 @@ jobs:
               });
             }
 
+            if (rules.length === 0) {
+              throw new Error('CODEOWNERS contains no ownership rules.');
+            }
             const uniqueOwners = new Map();
             for (const rule of rules) {
               for (const ownerRef of rule.owners) {
@@ -162,143 +161,4 @@ jobs:
               return;
             }
 
-            const marker = process.env.COMMENT_MARKER;
-            const body = [
-              marker,
-              `Please review \`${codeownersPath}\` for this pull request.`,
-              '',
-              ...findings,
-              '',
-              'This check only blocks malformed or unresolved ownership rules.',
-            ].join('\n');
-
-            fs.writeFileSync('codeowners-comment.md', `${body}\n`, 'utf8');
-            throw new Error('CODEOWNERS review is required for this pull request.');
-
-      - name: Sync pull request CODEOWNERS comment
-        if: always()
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        env:
-          COMMENT_MARKER: "<!-- anibridge-pr-codeowners-validation -->"
-        with:
-          script: |
-            const fs = require('node:fs');
-            const { owner, repo } = context.repo;
-            const issue_number = context.payload.pull_request.number;
-            const marker = process.env.COMMENT_MARKER;
-            const shouldComment = '${{ steps.validate.outcome }}' === 'failure';
-            const body = fs.existsSync('codeowners-comment.md')
-              ? fs.readFileSync('codeowners-comment.md', 'utf8')
-              : null;
-
-            try {
-              const comments = await github.paginate(github.rest.issues.listComments, {
-                owner,
-                repo,
-                issue_number,
-                per_page: 100,
-              });
-
-              const existing = comments.find((comment) =>
-                comment.user?.type === 'Bot' && comment.body?.includes(marker),
-              );
-
-              if (shouldComment && body) {
-                if (existing) {
-                  await github.rest.issues.updateComment({
-                    owner,
-                    repo,
-                    comment_id: existing.id,
-                    body,
-                  });
-                } else {
-                  await github.rest.issues.createComment({
-                    owner,
-                    repo,
-                    issue_number,
-                    body,
-                  });
-                }
-                return;
-              }
-
-              if (existing) {
-                await github.rest.issues.deleteComment({
-                  owner,
-                  repo,
-                  comment_id: existing.id,
-                });
-              }
-            } catch (error) {
-              const status = error?.status ?? 'unknown';
-              core.warning(
-                `Skipping CODEOWNERS PR comment sync due to GitHub API error (${status}): ${error.message}`,
-              );
-            }
-
-      - name: Sync new contributor ownership notice
-        if: always() && steps.validate.outcome == 'success'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        env:
-          COMMENT_MARKER: "<!-- anibridge-pr-codeowners-contributor -->"
-        with:
-          script: |
-            const fs = require('node:fs');
-            const { owner, repo } = context.repo;
-            const issue_number = context.payload.pull_request.number;
-            const marker = process.env.COMMENT_MARKER;
-            const author = context.payload.pull_request.user.login;
-            const association = context.payload.pull_request.author_association;
-            const trustedAssociations = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
-            const candidates = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'];
-            const codeownersPath = candidates.find((candidate) => fs.existsSync(candidate));
-            const raw = codeownersPath ? fs.readFileSync(codeownersPath, 'utf8') : '';
-            const authorRef = `@${author}`.toLowerCase();
-            const listedAsOwner = raw
-              .split(/\r?\n/)
-              .filter((line) => line.trim() && !line.trim().startsWith('#'))
-              .some((line) =>
-                line.trim().split(/\s+/).slice(1).some((entry) => entry.toLowerCase() === authorRef),
-              );
-            const files = await github.paginate(github.rest.pulls.listFiles, {
-              owner,
-              repo,
-              pull_number: issue_number,
-              per_page: 100,
-            });
-            const changedCodeowners = files.some((file) => file.filename === codeownersPath);
-            const shouldComment =
-              !trustedAssociations.has(association) && !listedAsOwner && !changedCodeowners;
-            const body = [
-              marker,
-              `### CODEOWNERS note for @${author}`,
-              '',
-              `Thanks for contributing. You are not currently listed in \`${codeownersPath}\`.`,
-              '',
-              'You do **not** need to add yourself for this pull request. CODEOWNERS represents ongoing review responsibility, not a list of everyone who has contributed.',
-              '',
-              'A maintainer can add you later if you take recurring ownership of an area.',
-            ].join('\n');
-
-            try {
-              const comments = await github.paginate(github.rest.issues.listComments, {
-                owner, repo, issue_number, per_page: 100,
-              });
-              const existing = comments.find((comment) =>
-                comment.user?.type === 'Bot' && comment.body?.includes(marker),
-              );
-
-              if (shouldComment && existing) {
-                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
-              } else if (shouldComment) {
-                await github.rest.issues.createComment({ owner, repo, issue_number, body });
-              } else if (existing) {
-                await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
-              }
-            } catch (error) {
-              core.warning(`Skipping contributor ownership notice: ${error.message}`);
-            }
-
-      - name: Enforce CODEOWNERS validation
-        if: steps.validate.outcome == 'failure'
-        run: exit 1
+            core.setFailed(findings.join('\n'));

@@ -56,20 +56,17 @@ For Pull Request preview links in Cloudflare's native PR status comment, use
   when `tests.yml` or `pylint-quality.yml` fails, includes captured output in a
   collapsed Markdown details block, and removes each comment once its check
   passes.
-- `codeowners-review.yml`: blocks malformed `CODEOWNERS` rules and invalid or
-  unresolved owner references. It separately posts an informational notice for
-  external contributors who are not listed as recurring code owners; fallback
-  ownership alone is not treated as a failure.
+- `codeowners-review.yml` checks the proposed ownership rules and resolves
+  owner references with a read-only token. GitHub enforces approvals separately.
 - `pylint-quality.yml`: enforces the pylint score gate on branch pushes and pull
   requests, captures failure output for PR feedback, and ignores `v*`
   release-tag pushes.
 - `format-and-run.yml`: runs `cd apps/api && ruff format app tests` and auto-commits formatting
   changes on branch pushes and pull requests, but ignores `v*` release-tag
   pushes.
-- `pr-title-conventional.yml`: validates pull request titles against the
-  Conventional Commits schema, posts a short remediation comment on failing
-  pull requests, and removes that comment automatically once the title is fixed
-  so squash-merge titles and release notes stay consistent.
+- `pr-title-conventional.yml` runs the required `Conventional Commit Title`
+  check without token permissions. Both CQ checks use `pull_request` and
+  report failures directly in Checks without writing PR comments.
 - `publish.yml`: builds and pushes continuous-delivery GHCR images from `main`
   only.
 - `cut-release.yml`: authoritative release workflow that validates `main`,
