@@ -74,9 +74,11 @@ For Pull Request preview links in Cloudflare's native PR status comment, use
 - `cut-release.yml`: authoritative release workflow that validates `main`,
   creates the release commit and tag in CI, builds release artifacts, publishes
   versioned GHCR images, and creates the GitHub release.
-- `release-on-tag.yml`: guardrail workflow that rejects manual pushes of `v*`
-  tags with the wrong commit subject. A matching subject also needs a v2 tag
-  on `main`. Use a tag ruleset to enforce who may create tags.
+- `release-on-tag.yml` requires a v2 tag, matching release subject and commit
+  reachable from a freshly fetched `main`. It removes invalid tags only if the
+  checked object is unchanged. Git errors leave tags intact for investigation.
+  Use a tag ruleset to enforce who may create tags. Run the offline regression
+  checks with `uv run .github/scripts/test_workflow_guards.py` (Git and Node).
 
 ## v3 integration and preview images
 
