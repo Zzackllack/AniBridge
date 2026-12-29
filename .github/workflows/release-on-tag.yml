@@ -15,29 +15,46 @@ permissions:
 jobs:
   reject-manual-release-tags:
     name: Reject Manual Tag Push
+    if: github.event.deleted == false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # Fetch tags without trying to check out a possible blob or tree.
+          ref: refs/heads/main
           fetch-depth: 0
 
       - name: Reject manual release tag push
         run: |
           set -euo pipefail
           tag="${GITHUB_REF#refs/tags/}"
-          tagged_subject="$(git log -1 --format=%s "${tag}^{commit}")"
-          expected_subject="chore(release): cut ${tag}"
-
-          if [ "${tagged_subject}" = "${expected_subject}" ]; then
-            echo "Recognized CI-managed release tag ${tag}; skipping guard failure."
-            exit 0
+          tag_oid=$(git rev-parse --verify "$GITHUB_REF")
+          target=$(git rev-parse --verify "${tag_oid}^{}")
+          if [[ "$GITHUB_SHA" != "$target" && "$GITHUB_SHA" != "$tag_oid" ]]; then
+            echo "::error::The tag changed before validation. Leaving it untouched."
+            exit 1
           fi
 
-          git fetch --prune --tags
-          git tag -d "${tag}" || true
-          git push origin ":refs/tags/${tag}"
+          # A known non-commit is invalid. A failed object lookup must stop cleanup.
+          kind=$(git cat-file -t "$target")
+          subject=''
+          if [[ "$kind" == commit ]]; then
+            subject=$(git log -1 --format=%s "$target")
+          fi
+          if [[ "$tag" =~ ^v2\.[0-9]+\.[0-9]+$ && "$subject" == "chore(release): cut $tag" ]]; then
+            git fetch --no-tags origin refs/heads/main
+            if git merge-base --is-ancestor "$target" FETCH_HEAD; then
+              echo "Recognized stable v2 release on main."
+              exit 0
+            else
+              status=$?
+              # Only exit 1 proves non-ancestry. Never delete on a Git error.
+              if [[ "$status" != 1 ]]; then exit "$status"; fi
+            fi
+          fi
 
-          echo "Release tags must be created by the 'Release / Cut Release' workflow on main."
-          echo "Manual pushes of v* tags are not a supported release path."
+          # Lease the exact object we inspected, including annotated tags.
+          git push --force-with-lease="$GITHUB_REF:$tag_oid" origin ":$GITHUB_REF"
+          echo "::error::Removed invalid release tag. Use Release / Cut Release on main for v2."
           exit 1

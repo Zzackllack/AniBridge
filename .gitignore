@@ -554,3 +554,5 @@ skills-lock.json
 /.github/chatmodes/
 /.github/instructions/
 /.github/prompts/
+# Local-only audit notes and verification evidence across branch switches
+/internal/local/

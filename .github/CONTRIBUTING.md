@@ -3,6 +3,14 @@
 Thank you for your interest in improving AniBridge! The following guidelines will help you get
 started.
 
+## Choosing a branch
+
+Start new work from `v3` and target `v3` in your pull request. For a stable v2
+fix, branch from `main` and target `main`. Bring applicable fixes forward to
+`v3` in a separate PR. Keep each PR independently reviewable. For dependent
+changes, use a [GitHub stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests)
+with the bottom PR targeting the intended branch.
+
 ## Code of Conduct
 
 Please read and adhere to our [Code of Conduct](CODE_OF_CONDUCT.md).
@@ -37,32 +45,30 @@ winget install --id=astral-sh.uv  -e
 
 ### Setting up the development environment
 
+Use `--branch v3` for development. For a stable v2 fix, replace it with
+`--branch main`. Run the following commands from the directory where you
+want to clone AniBridge.
+
 ```bash
-git clone https://github.com/zzackllack/AniBridge.git
-cd AniBridge
+git clone --branch v3 https://github.com/zzackllack/AniBridge.git
+cd AniBridge/apps/api
 uv sync --frozen
 ```
 
-Run the application locally with:
+Run the application from `apps/api`:
 
 ```bash
-uv run python -m app.main
-```
-
-Or directly with Python:
-
-```bash
-python -m app.main
+uv run --frozen python -m app.main
 ```
 
 Test changes to github workflows using a tool like [act](https://github.com/nektos/act).
 
 ## Testing
 
-Before submitting a pull request ensure that all tests pass:
+Run the API tests from `apps/api` before submitting a pull request.
 
 ```bash
-pytest
+uv run --frozen pytest
 ```
 
 ## Code Style
@@ -90,8 +96,9 @@ Conventions and tips you should follow when editing the CODEOWNERS file:
 - Only `CODEOWNERS`, `.github/CODEOWNERS`, or `docs/CODEOWNERS` are recognized by GitHub.
 - Use @org/team for teams.
 
-External contributors who are not listed receive an informational pull request comment. The
-CODEOWNERS check only blocks malformed rules or owner references that GitHub cannot resolve.
+The read-only PR checks report invalid titles and ownership rules in the Checks tab.
+The ownership check validates the proposed file. Required reviews still use the
+base branch's owners.
 
 ## Pull Request Process
 

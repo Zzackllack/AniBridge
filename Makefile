@@ -13,16 +13,16 @@ define run_release
 endef
 
 bump:
-	@echo "Usage: make patch|minor|major or make release-dry-run RELEASE_TYPE=patch"
+	@echo "Usage: make patch|minor or make release-dry-run RELEASE_TYPE=patch"
 
-patch:
-	$(call run_release,$(RELEASE_REF),patch,false)
-
-minor:
-	$(call run_release,$(RELEASE_REF),minor,false)
+patch minor:
+ifneq ($(RELEASE_REF),main)
+	$(error Stable v2 releases require RELEASE_REF=main)
+endif
+	$(call run_release,main,$@,false)
 
 major:
-	$(call run_release,$(RELEASE_REF),major,false)
+	$(error Major releases are disabled. Rehearse with make release-dry-run RELEASE_TYPE=major)
 
 release-dry-run:
 	$(call run_release,$(DRY_RUN_REF),$(RELEASE_TYPE),true)
