@@ -15,10 +15,11 @@ permissions:
 jobs:
   reject-manual-release-tags:
     name: Reject Manual Tag Push
+    if: github.event.deleted == false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -26,17 +27,21 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF#refs/tags/}"
-          tagged_subject="$(git log -1 --format=%s "${tag}^{commit}")"
+          tagged_subject="$(git log -1 --format=%s "${GITHUB_REF}^{commit}")"
           expected_subject="chore(release): cut ${tag}"
 
           if [ "${tagged_subject}" = "${expected_subject}" ]; then
-            echo "Recognized CI-managed release tag ${tag}; skipping guard failure."
+            if [[ ! "$tag" =~ ^v2\.[0-9]+\.[0-9]+$ ]] ||
+               ! git merge-base --is-ancestor "${GITHUB_REF}^{commit}" refs/remotes/origin/main; then
+              echo "::error::Expected a v2 release commit on main. Inspect the tag before proceeding."
+              exit 1
+            fi
+            echo "Recognized stable v2 release on main."
             exit 0
           fi
 
-          git fetch --prune --tags
-          git tag -d "${tag}" || true
-          git push origin ":refs/tags/${tag}"
+          # Never remove a replacement tag if the ref moved during this run.
+          git push --force-with-lease="$GITHUB_REF:$(git rev-parse "$GITHUB_REF")" origin ":$GITHUB_REF"
 
           echo "Release tags must be created by the 'Release / Cut Release' workflow on main."
           echo "Manual pushes of v* tags are not a supported release path."

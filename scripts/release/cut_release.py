@@ -15,7 +15,6 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION_FILE = ROOT / "VERSION"
@@ -92,18 +91,16 @@ def ensure_clean_worktree() -> None:
         raise RuntimeError("Refusing to cut release from a dirty worktree.")
 
 
-def latest_release_tag(current_version: str, exclude: Iterable[str] = ()) -> str | None:
-    excluded = set(exclude)
-    current_tag = f"v{current_version}"
-    if current_tag not in excluded and git_output("tag", "-l", current_tag):
-        return current_tag
-
-    tags = [
-        tag
-        for tag in git_output("tag", "--sort=-creatordate").splitlines()
-        if tag.startswith("v") and tag not in excluded
-    ]
-    return tags[0] if tags else None
+def latest_release_tag(current_version: str) -> str | None:
+    # Tags are shared by all branches. Keep release notes on this release line.
+    current = parse_version(current_version)
+    tags = git_output(
+        "tag", "--merged", "HEAD", "--sort=-version:refname", "-l", f"v{current[0]}.*"
+    )
+    for tag in tags.splitlines():
+        if SEMVER_RE.fullmatch(tag[1:]) and parse_version(tag[1:]) <= current:
+            return tag
+    return None
 
 
 def build_release_plan(release_type: str) -> ReleasePlan:
