@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 import unittest
 
 import yaml
@@ -137,6 +137,93 @@ class WorkflowGuards(unittest.TestCase):
                 self.git("add", "CODEOWNERS")
                 self.git("commit", "-qm", "Proposed rules")
                 self.check_codeowners(error)
+
+    def test_release_tag_guard(self) -> None:
+        """Verify tag acceptance and cleanup against a disposable bare remote."""
+        guard_steps = steps("release-on-tag", "reject-manual-release-tags")
+        checkout = guard_steps[0]["with"]
+        self.assertEqual(checkout["ref"], "refs/heads/main")
+        self.assertEqual(checkout["fetch-depth"], 0)
+        script = guard_steps[-1]["run"]
+        self.git("init", "--bare", "-q", "-b", "main", "remote.git")
+        self.git("remote", "add", "origin", "remote.git")
+
+        def tag(name: str, subject: Optional[str] = None) -> None:
+            """Publish an annotated test tag with a chosen commit subject."""
+            self.git(
+                "commit",
+                "--allow-empty",
+                "-qm",
+                subject or f"chore(release): cut {name}",
+            )
+            self.git("tag", "-a", name, "-m", "Release")
+            self.git("push", "-q", "origin", f"refs/tags/{name}")
+
+        def guard(
+            name: str,
+            *,
+            accepted: bool,
+            retained: bool,
+            event_sha: Optional[str] = None,
+        ) -> None:
+            """Check both the workflow exit status and the remote tag state."""
+            ref = f"refs/tags/{name}"
+            result = subprocess.run(
+                ["bash", "-ec", script],
+                cwd=self.repo,
+                capture_output=True,
+                text=True,
+                env={
+                    **self.env,
+                    "GITHUB_REF": ref,
+                    "GITHUB_SHA": event_sha or self.git("rev-parse", f"{ref}^{{}}"),
+                },
+            )
+            self.assertEqual(result.returncode == 0, accepted, result.stderr)
+            self.assertEqual(bool(self.git("ls-remote", "origin", ref)), retained, name)
+
+        tag("v2.6.1")
+        # A missing main must fail the job without deleting a potentially valid tag.
+        guard("v2.6.1", accepted=False, retained=True)
+        tag("v3.0.0")
+        self.git("push", "-q", "origin", "main")
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        guard("v2.6.1", accepted=True, retained=True)
+        guard("v3.0.0", accepted=False, retained=False)
+
+        self.git("switch", "-qc", "other")
+        tag("v2.6.2")
+        guard("v2.6.2", accepted=False, retained=False)
+        tag("v2.6.3", "Manual tag")
+        guard("v2.6.3", accepted=False, retained=False)
+
+        # The checked-out invalid tag has since been replaced on the remote.
+        tag("v2.6.4", "Manual tag")
+        self.git("push", "-q", "--force", "origin", "main:refs/tags/v2.6.4")
+        guard("v2.6.4", accepted=False, retained=True)
+
+        # A tag can point to an object that cannot be checked out as a commit.
+        fixture = self.repo / "fixture"
+        fixture.write_text("tag target", encoding="utf-8")
+        blob = self.git("hash-object", "-w", "fixture")
+        self.git("tag", "v2.6.5", blob)
+        self.git("tag", "-a", "v2.6.6", "HEAD^{tree}", "-m", "Tree")
+        self.git("push", "-q", "origin", "refs/tags/v2.6.5", "refs/tags/v2.6.6")
+        guard(
+            "v2.6.5",
+            accepted=False,
+            retained=True,
+            event_sha=self.git("rev-parse", "main"),
+        )
+        with self.subTest(target="blob"):
+            guard("v2.6.5", accepted=False, retained=False)
+        with self.subTest(target="annotated tree"):
+            guard(
+                "v2.6.6",
+                accepted=False,
+                retained=False,
+                event_sha=self.git("rev-parse", "refs/tags/v2.6.6"),
+            )
 
 
 if __name__ == "__main__":

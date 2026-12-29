@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_type:
-        description: Semantic version increment to cut from the selected ref
+        description: Stable v2 on main (major is dry-run only)
         type: choice
         options:
           - patch
@@ -15,16 +15,18 @@ on:
         description: Validate and build without pushing refs, images, or releases
         type: boolean
         required: true
-        default: false
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-cut-${{ github.event.repository.default_branch }}
+  group: release-cut-${{ inputs.dry_run && github.ref || 'stable' }}
   cancel-in-progress: false
 
 env:
+  STABLE_BRANCH: main
+  RELEASE_TYPE: ${{ inputs.release_type }}
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -35,48 +37,41 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       base_sha: ${{ steps.policy.outputs.base_sha }}
-      default_branch: ${{ steps.policy.outputs.default_branch }}
       next_version: ${{ steps.plan.outputs.next_version }}
       previous_version: ${{ steps.plan.outputs.previous_version }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
       previous_tag: ${{ steps.plan.outputs.previous_tag }}
-      selected_ref: ${{ steps.policy.outputs.selected_ref }}
     steps:
       - name: Checkout selected ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
 
       - name: Enforce branch policy
         id: policy
         env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           DRY_RUN: ${{ inputs.dry_run }}
-          SELECTED_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
-          git fetch origin "${DEFAULT_BRANCH}"
-          current_sha=$(git rev-parse HEAD)
-          default_sha=$(git rev-parse "origin/${DEFAULT_BRANCH}")
-
-          echo "default_branch=${DEFAULT_BRANCH}" >> "$GITHUB_OUTPUT"
-          echo "selected_ref=${SELECTED_REF}" >> "$GITHUB_OUTPUT"
-
-          if [ "${DRY_RUN}" = "false" ] && [ "${SELECTED_REF}" != "${DEFAULT_BRANCH}" ]; then
-            echo "Real releases may only run from ${DEFAULT_BRANCH}, not ${SELECTED_REF}." >&2
-            exit 1
+          if [[ "$DRY_RUN" != true ]]; then
+            if [[ "$GITHUB_REF" != "refs/heads/$STABLE_BRANCH" ]]; then
+              echo "::error::Select $STABLE_BRANCH for stable releases or enable dry run."
+              exit 1
+            fi
+            if [[ "$RELEASE_TYPE" != patch && "$RELEASE_TYPE" != minor ]] || [[ "$(<VERSION)" != 2.* ]]; then
+              echo "::error::Only v2 patch and minor releases are enabled. Use dry run to rehearse a major bump."
+              exit 1
+            fi
+            git fetch --no-tags origin "refs/heads/$STABLE_BRANCH"
+            if [[ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]]; then
+              echo "::error::The selected commit is no longer the $STABLE_BRANCH tip."
+              exit 1
+            fi
           fi
 
-          if [ "${SELECTED_REF}" = "${DEFAULT_BRANCH}" ] && [ "${current_sha}" != "${default_sha}" ]; then
-            echo "Selected ref is not the current ${DEFAULT_BRANCH} tip." >&2
-            echo "Checked out: ${current_sha}" >&2
-            echo "Origin tip:  ${default_sha}" >&2
-            exit 1
-          fi
-
-          echo "base_sha=${current_sha}" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -95,7 +90,7 @@ jobs:
           set -euo pipefail
           cd apps/api
           uv run python ../../scripts/release/cut_release.py \
-            --release-type "${{ inputs.release_type }}" \
+            --release-type "$RELEASE_TYPE" \
             --output-json ../../release-plan.json
 
           cd ../..
@@ -153,7 +148,7 @@ jobs:
 
           cd apps/api
           uv run python ../../scripts/release/cut_release.py \
-            --release-type "${{ inputs.release_type }}" \
+            --release-type "$RELEASE_TYPE" \
             --apply \
             --commit \
             --tag \
@@ -203,11 +198,11 @@ jobs:
       next_version: ${{ needs.cut-version.outputs.next_version }}
       previous_tag: ${{ needs.cut-version.outputs.previous_tag }}
     steps:
-      - name: Checkout default branch
+      - name: Checkout stable branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-          ref: ${{ needs.preflight.outputs.default_branch }}
+          ref: ${{ env.STABLE_BRANCH }}
           persist-credentials: false
 
       - name: Download release refs
@@ -241,16 +236,15 @@ jobs:
 
       - name: Push release commit and tag
         env:
-          DEFAULT_BRANCH: ${{ needs.preflight.outputs.default_branch }}
           BASE_SHA: ${{ needs.preflight.outputs.base_sha }}
           RELEASE_TAG: ${{ needs.cut-version.outputs.release_tag }}
         run: |
           set -euo pipefail
 
-          git fetch origin "${DEFAULT_BRANCH}"
-          current_origin_sha=$(git rev-parse "origin/${DEFAULT_BRANCH}")
+          git fetch --no-tags origin "refs/heads/$STABLE_BRANCH"
+          current_origin_sha=$(git rev-parse FETCH_HEAD)
           if [ "${current_origin_sha}" != "${BASE_SHA}" ]; then
-            echo "Origin ${DEFAULT_BRANCH} moved since preflight; refusing to publish stale release refs." >&2
+            echo "Origin ${STABLE_BRANCH} moved since preflight; refusing to publish stale release refs." >&2
             echo "Expected ${BASE_SHA}, found ${current_origin_sha}" >&2
             exit 1
           fi
@@ -260,7 +254,7 @@ jobs:
             "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
 
           git push --atomic origin \
-            "refs/heads/release-candidate:refs/heads/${DEFAULT_BRANCH}" \
+            "refs/heads/release-candidate:refs/heads/${STABLE_BRANCH}" \
             "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
 
   build-python-dists:

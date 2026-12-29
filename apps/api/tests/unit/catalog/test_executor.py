@@ -92,14 +92,18 @@ def test_absolute_deadline_overrides_continuous_activity_growth(tmp_path):
     # poll). The absolute deadline must win even though the artifact changes.
     executor = SubprocessExecutor({}, (), tmp_path)
     activity = tmp_path / "verified.mkv"
+    # The supervisor can kill the child mid-write. Append without buffering so
+    # earlier progress stays visible even when the child never closes the file.
     script = (
-        "import time;from pathlib import Path;"
-        f"p=Path({str(activity)!r});"
-        "[(p.write_bytes(b'x'*(n+1)),time.sleep(.05)) for n in range(100)]"
+        "import time\n"
+        f"with open({str(activity)!r}, 'ab', buffering=0) as output:\n"
+        "    for _ in range(100):\n"
+        "        output.write(b'x')\n"
+        "        time.sleep(0.05)"
     )
 
     async def scenario():
-        with pytest.raises(TimeoutError):
+        with pytest.raises(TimeoutError, match="local media phase deadline"):
             await executor._run(
                 "timeit",
                 ["-n", "1", "-r", "1", script],
