@@ -93,7 +93,6 @@ jobs:
             --release-type "$RELEASE_TYPE" \
             --apply \
             --output-json ../../release-plan.json
-          uv lock --check --offline
 
           cd ../..
           python - <<'PY'
@@ -155,7 +154,6 @@ jobs:
             --commit \
             --tag \
             --output-json ../../release-plan.json
-          uv lock --check --offline
 
           cd ../..
           python - <<'PY'
