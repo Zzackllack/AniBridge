@@ -15,6 +15,8 @@
 - Only the current tip of `main` can cut stable v2 patch/minor releases.
   The Actions form defaults to a dry run. Changing the GitHub default branch
   does not promote v3. Major bumps are rehearsal-only pending v3 release policy.
+- Preflight applies the bump in the disposable checkout and refreshes the API
+  lockfile offline. Real releases commit that lockfile alongside the version.
 - Version bumps also update `docs/src/openapi.json` (`info.version`) and `docs/package.json` (`version`) for the docs API reference.
 - Python distributions built via `uv run --with build python -m build`.
 - PyInstaller builds use `apps/api/anibridge.spec` and `apps/api/hooks/hook-fake_useragent.py`.

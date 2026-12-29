@@ -84,14 +84,16 @@ jobs:
       - name: Install dependencies
         run: cd apps/api && uv sync --frozen
 
-      - name: Compute next release version
+      - name: Rehearse release changes in the runner checkout
         id: plan
         run: |
           set -euo pipefail
           cd apps/api
-          uv run python ../../scripts/release/cut_release.py \
+          python ../../scripts/release/cut_release.py \
             --release-type "$RELEASE_TYPE" \
+            --apply \
             --output-json ../../release-plan.json
+          uv lock --check --offline
 
           cd ../..
           python - <<'PY'
@@ -106,10 +108,10 @@ jobs:
           PY
 
       - name: Run tests
-        run: cd apps/api && uv run pytest
+        run: cd apps/api && uv run --frozen pytest
 
       - name: Run package build smoke test
-        run: cd apps/api && uv run --with build python -m build --sdist --wheel -o /tmp/anibridge-release-smoke
+        run: cd apps/api && uv run --frozen --with build python -m build --sdist --wheel -o /tmp/anibridge-release-smoke
 
   cut-version:
     name: Cut Version
@@ -147,12 +149,13 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
           cd apps/api
-          uv run python ../../scripts/release/cut_release.py \
+          python ../../scripts/release/cut_release.py \
             --release-type "$RELEASE_TYPE" \
             --apply \
             --commit \
             --tag \
             --output-json ../../release-plan.json
+          uv lock --check --offline
 
           cd ../..
           python - <<'PY'
@@ -278,7 +281,7 @@ jobs:
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
 
       - name: Build distributions
-        run: cd apps/api && uv run --with build python -m build
+        run: cd apps/api && uv run --frozen --with build python -m build
 
       - name: Create checksums
         working-directory: apps/api/dist
