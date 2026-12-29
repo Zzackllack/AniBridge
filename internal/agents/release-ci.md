@@ -98,11 +98,14 @@ does not deploy or update stable images.
 
 ## v3 required checks
 
-`tests.yml` now runs independent frozen API/core/worker projects on branch pushes
-and PRs into `v3`, without path filters. The v2 branch has its own workflows.
-Core/worker jobs build and import actual installed wheels.
-`Tests / Required Gate` always runs and requires
-all projects and native AMD64/ARM64 API/worker image smoke builds to succeed.
+The `v3` copy of `tests.yml` accepts branch pushes and PRs targeting either
+`main` or `v3`, without path filters. It runs independent frozen API, core
+and worker projects. The workflow on the stable v2 branch has its own path
+filters and API-only suite.
+
+Core/worker jobs build and import installed wheels. `Tests / Required Gate`
+always runs and requires all projects and native AMD64/ARM64 API/worker image
+smoke builds to succeed.
 Smoke builds use read-only permissions, no registry login, no publication, no
 path/actor exclusions and no saved checkout credentials, including fork and
 Dependabot PRs. They check the tested checkout's source label and installed
