@@ -40,7 +40,7 @@ class WorkflowGuards(unittest.TestCase):
             ["git", *args], cwd=self.repo, env=self.env, text=True
         ).strip()
 
-    def test_proposed_codeowners(self) -> None:
+    def check_codeowners(self, error: str = "") -> None:
         check = steps("codeowners-review", "validate-codeowners")[-1]["with"]["script"]
         # The validator must read the committed blob. Only GitHub lookups are mocked.
         harness = """
@@ -49,6 +49,33 @@ class WorkflowGuards(unittest.TestCase):
               if (username !== 'owner') throw {status: 404};
             }};
         """
+        result = subprocess.run(
+            ["node", "-e", harness + "(async () => {" + check + "})();"],
+            cwd=self.repo,
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        if error:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_codeowners_must_be_a_regular_file(self) -> None:
+        # Even a dangling link must not fall through to a lower-priority file.
+        (self.repo / "CODEOWNERS").write_text("* @owner", encoding="utf-8")
+        (self.repo / ".github").mkdir()
+        link = self.repo / ".github/CODEOWNERS"
+        for target in ("../CODEOWNERS", "missing"):
+            with self.subTest(target=target):
+                link.unlink(missing_ok=True)
+                link.symlink_to(target)
+                self.git("add", "CODEOWNERS", ".github/CODEOWNERS")
+                self.git("commit", "-qm", "Proposed symlink")
+                self.check_codeowners("must be a regular file")
+
+    def test_proposed_codeowners(self) -> None:
         for rule, error in [
             ("* @owner # @missing is a comment\n/docs/generated/ # exempt", ""),
             ("/docs/generated/", ""),
@@ -62,18 +89,7 @@ class WorkflowGuards(unittest.TestCase):
                 (self.repo / "CODEOWNERS").write_text(rule, encoding="utf-8")
                 self.git("add", "CODEOWNERS")
                 self.git("commit", "-qm", "Proposed rules")
-                result = subprocess.run(
-                    ["node", "-e", harness + "(async () => {" + check + "})();"],
-                    cwd=self.repo,
-                    env=self.env,
-                    capture_output=True,
-                    text=True,
-                )
-                if error:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(error, result.stderr)
-                else:
-                    self.assertEqual(result.returncode, 0, result.stderr)
+                self.check_codeowners(error)
 
 
 if __name__ == "__main__":

@@ -29,17 +29,26 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
-            const fs = require('node:fs');
+            const { execFileSync } = require('node:child_process');
             const candidates = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'];
 
-            const codeownersPath = candidates.find((candidate) => fs.existsSync(candidate));
-            if (!codeownersPath) {
+            // Check the committed mode in precedence order. A symlink's blob is
+            // just its target path, which can look like an ownerless rule.
+            let blob;
+            for (const path of candidates) {
+              const entry = execFileSync('git', ['ls-tree', 'HEAD', '--', path], { encoding: 'utf8' });
+              if (!entry) continue;
+              const [mode, , oid] = entry.split(/\s+/);
+              if (mode !== '100644' && mode !== '100755') {
+                throw new Error(`${path} must be a regular file.`);
+              }
+              blob = oid;
+              break;
+            }
+            if (!blob) {
               throw new Error('No CODEOWNERS file found in .github/, repo root, or docs/.');
             }
 
-            // Read the committed blob without following a symlink from a PR.
-            const { execFileSync } = require('node:child_process');
-            const blob = 'HEAD:' + codeownersPath;
             const maxBytes = 3 * 1024 * 1024;
             if (Number(execFileSync('git', ['cat-file', '-s', blob])) >= maxBytes) {
               throw new Error('CODEOWNERS must be under 3 MB.');
