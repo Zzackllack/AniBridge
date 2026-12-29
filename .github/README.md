@@ -29,7 +29,12 @@ AniBridge is a minimal FastAPI service that bridges anime, series, and movie str
 
 ## Current Status
 
-- Stable release images are cut from the default branch and keep legacy search as the default. They do not automatically include the catalog query work.
+> [!IMPORTANT]
+> `v3` is the development branch. For stable v2, use the
+> [latest release](https://github.com/Zzackllack/AniBridge/releases/latest)
+> or the [main branch](https://github.com/Zzackllack/AniBridge/tree/main).
+
+- Stable release images are cut from `main` and keep legacy search as the default. They do not automatically include the catalog query work.
 - Catalog query mode is advanced, operator-configured preview functionality. It requires a collector you run or otherwise control. There is no hosted, token-free catalog endpoint yet; a zero-config public metadata catalog is planned and is not shipped yet.
 - Filmo is optional and requires catalog query mode and an explicitly enabled `filmo.to` source. Text discovery works without mappings; canonical ID searches and Radarr grabs need published movie mappings.
 - AniBridge does not translate Sonarr's "Anime/Absolute" numbering into provider seasons/episodes. Requests use the season/episode coordinates Sonarr sends; query mode can only use canonical episode mappings that the configured metadata service publishes.
@@ -57,8 +62,10 @@ docker compose -f docker/compose.yaml up -d
 
 ### From source
 
+Use `--branch main` for stable v2. Choose `--branch v3` to test development changes.
+
 ```bash
-git clone https://github.com/zzackllack/AniBridge.git
+git clone --branch main https://github.com/zzackllack/AniBridge.git
 cd AniBridge
 # Install uv first if needed: https://docs.astral.sh/uv/getting-started/installation/
 cd apps/api

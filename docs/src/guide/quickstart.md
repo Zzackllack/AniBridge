@@ -73,7 +73,7 @@ curl -sS http://localhost:8000/health
 
 ::: warning Stable vs preview
 Stable release images (`ghcr.io/zzackllack/anibridge:latest` and version tags) are
-cut from the default branch and keep legacy search as the default. Catalog query
+cut from `main` and keep legacy search as the default. Catalog query
 mode is developed on the `v3` branch and published through separate preview image
 packages. Preview images are not
 stable releases; pin them by digest. Do not assume a stable image already contains

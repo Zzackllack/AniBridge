@@ -381,7 +381,7 @@ export default defineConfig({
     ],
     editLink: {
       pattern:
-        "https://github.com/zzackllack/AniBridge/edit/main/docs/src/:path",
+        "https://github.com/zzackllack/AniBridge/edit/v3/docs/src/:path",
       text: "Edit this page on GitHub",
     },
     lastUpdated: { text: "Updated at" },

@@ -8,9 +8,17 @@ outline: deep
 Thank you for your interest in improving AniBridge! The following guidelines will help you get
 started.
 
+## Choosing a branch
+
+Start new work from `v3` and target `v3` in your pull request. For a stable v2
+fix, branch from `main` and target `main`. Bring applicable fixes forward to
+`v3` in a separate PR. Keep each PR independently reviewable. For dependent
+changes, use a [GitHub stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests)
+with the bottom PR targeting the intended branch.
+
 ## Code of Conduct
 
-Please read and adhere to our [Code of Conduct](https://github.com/zzackllack/AniBridge/blob/main/.github/CODE_OF_CONDUCT.md "AniBridge code of conduct").
+Please read and adhere to our [Code of Conduct](https://github.com/zzackllack/AniBridge/blob/v3/.github/CODE_OF_CONDUCT.md "AniBridge code of conduct").
 
 ## Development Setup
 
@@ -42,36 +50,30 @@ winget install --id=astral-sh.uv  -e
 
 ### Setting up the development environment
 
+Use `--branch v3` for development. For a stable v2 fix, replace it with
+`--branch main`. Run the following commands from the directory where you
+want to clone AniBridge.
+
 ```bash
-git clone https://github.com/zzackllack/AniBridge.git
-cd AniBridge
-cd apps/api
+git clone --branch v3 https://github.com/zzackllack/AniBridge.git
+cd AniBridge/apps/api
 uv sync --frozen
 ```
 
-Run the application locally with:
+Run the application from `apps/api`:
 
 ```bash
-cd apps/api
-uv run python -m app.main
-```
-
-Or directly with Python:
-
-```bash
-cd apps/api
-python -m app.main
+uv run --frozen python -m app.main
 ```
 
 Test changes to GitHub workflows using a tool like [act](https://github.com/nektos/act).
 
 ## Testing
 
-Before submitting a pull request ensure that all tests pass:
+Run the API tests from `apps/api` before submitting a pull request.
 
 ```bash
-cd apps/api
-pytest
+uv run --frozen pytest
 ```
 
 ## Code Style
@@ -87,7 +89,7 @@ We follow the [Conventional Commits specification](https://www.conventionalcommi
 
 ## Codeowners
 
-The codeowners for this repository are listed in the [CODEOWNERS](https://github.com/zzackllack/AniBridge/blob/main/.github/CODEOWNERS "AniBridge CODEOWNERS file") file. Please update it as necessary when making changes to the codebase.
+The codeowners for this repository are listed in the [CODEOWNERS](https://github.com/zzackllack/AniBridge/blob/v3/.github/CODEOWNERS "AniBridge CODEOWNERS file") file. Please update it as necessary when making changes to the codebase.
 
 Conventions and tips you should follow when editing the CODEOWNERS file:
 

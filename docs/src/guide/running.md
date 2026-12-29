@@ -72,7 +72,7 @@ Container ingress, bind addresses, and secrets are deployment-specific; do not
 assume that a blind pull/restart is compatible. See
 [Catalog Query Mode](/guide/catalog-query).
 
-Stable release images are cut from the default branch and do not automatically
+Stable release images are cut from `main` and do not automatically
 include the catalog query work. Preview image packages are separate from stable
 `:latest`/version releases and must be pinned by digest.
 

@@ -277,7 +277,7 @@ application and do not replace authentication.
 
 ## Preview builds and stable builds
 
-Stable release images (`:latest` and version tags) are cut from the default branch
+Stable release images (`:latest` and version tags) are cut from `main`
 and keep legacy search as the default. The catalog query work is developed on the
 `v3` integration branch and published through separate preview image packages.
 Preview images are not stable releases, are not the `:latest` release image, and
