@@ -10,7 +10,7 @@ fixes forward in focused PRs. Keep historical snapshot branches out of this flow
 | v2 maintenance | `main` | Stable fixes and dependency updates |
 | Continuous GHCR build | `main` | `main`, `edge` and SHA tags on the existing API package |
 | Stable release | Current `main` tip | v2 patch/minor, version tags, `latest` and release assets |
-| Preview | Eligible v3 PR or push | Separate API and worker packages, no deployment |
+| Preview | Eligible v3 PR or push | Separate AIO, API and worker packages, no deployment |
 
 The GitHub default controls the initial clone and PR base. Changing it neither
 promotes v3 nor changes the supported release line. Major bumps are dry-run only.
@@ -62,7 +62,7 @@ Changing the default back cannot undo package or release publication.
 ## Preview containers for Coolify
 
 Workflow: [Preview / Container Images](../../.github/workflows/preview-images.yml).
-It builds the existing API and worker Dockerfiles for `linux/amd64` and
+It builds the AIO, API and worker Dockerfiles for `linux/amd64` and
 `linux/arm64` on native GitHub runners. The source is the actual PR head commit,
 not GitHub's synthetic merge commit. Each architecture must build and import its
 installed application modules with network access disabled before a combined
@@ -70,12 +70,13 @@ manifest is tagged. Provenance/SBOM metadata accompanies the images.
 
 | Component | GHCR package | Deployment use |
 | --- | --- | --- |
+| AIO | `ghcr.io/zzackllack/anibridge-aio-preview` | Supervised household preview |
 | API | `ghcr.io/zzackllack/anibridge-api-preview` | Disposable local AniBridge client |
 | Catalog worker | `ghcr.io/zzackllack/anibridge-catalog-worker-preview` | Initializer, collector and metadata read service |
 
 Triggers, when container inputs change:
 
-- Same-repository PRs into `v3`, including drafts: moving `pr-N` tag.
+- Same-repository PRs into `v3` or `aio/**`, including drafts: moving `pr-N` tag.
 - Pushes to `v3`: moving `v3` tag.
 - Pushes to `preview/**`: a Docker-normalized branch tag. A preview branch must
   contain the workflow and catalog Dockerfiles, so create it from `v3`.

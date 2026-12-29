@@ -20,10 +20,17 @@ import yaml
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 
 
+def workflow_config(workflow: str) -> Dict[str, Any]:
+    """Load a checked-out workflow, normalizing PyYAML's boolean `on` key."""
+    config = yaml.safe_load((WORKFLOWS / f"{workflow}.yml").read_text())
+    if True in config and "on" not in config:
+        config["on"] = config[True]
+    return config
+
+
 def steps(workflow: str, job: str) -> List[Dict[str, Any]]:
     """Load a job's steps from the checked-out workflow."""
-    config = yaml.safe_load((WORKFLOWS / f"{workflow}.yml").read_text())
-    return config["jobs"][job]["steps"]
+    return workflow_config(workflow)["jobs"][job]["steps"]
 
 
 class WorkflowGuards(unittest.TestCase):
@@ -137,6 +144,79 @@ class WorkflowGuards(unittest.TestCase):
                 self.git("add", "CODEOWNERS")
                 self.git("commit", "-qm", "Proposed rules")
                 self.check_codeowners(error)
+
+    def test_preview_image_trust_and_aio_matrix(self) -> None:
+        """Keep stacked previews trusted and smoke all three image packages."""
+        config = workflow_config("preview-images")
+        triggers = config["on"]
+        self.assertEqual(triggers["pull_request"]["branches"], ["v3", "aio/**"])
+        self.assertEqual(triggers["push"]["branches"], ["v3", "preview/**"])
+        self.assertNotIn("pull_request_target", triggers)
+        self.assertEqual(config["permissions"], {"contents": "read"})
+        build = config["jobs"]["build"]
+        self.assertIn(
+            "github.event.pull_request.head.repo.full_name == github.repository",
+            build["if"],
+        )
+        self.assertIn("github.actor != 'dependabot[bot]'", build["if"])
+        components = {
+            item["name"]: item for item in build["strategy"]["matrix"]["component"]
+        }
+        self.assertEqual(set(components), {"api", "catalog-worker", "aio"})
+        self.assertEqual(components["aio"]["file"], "docker/aio/Dockerfile")
+        publish = config["jobs"]["publish"]
+        self.assertEqual(
+            set(publish["strategy"]["matrix"]["component"]),
+            {"api", "catalog-worker", "aio"},
+        )
+        self.assertEqual(build["permissions"]["packages"], "write")
+        self.assertEqual(publish["permissions"]["packages"], "write")
+        self.assertEqual(publish["needs"], "smoke")
+        smoke = config["jobs"]["smoke"]
+        self.assertEqual(smoke["needs"], "build")
+        self.assertEqual(smoke["permissions"]["packages"], "read")
+        self.assertIn("household_smoke.sh", str(smoke["steps"]))
+        for job in (build, publish):
+            self.assertNotIn("household_smoke.sh", str(job["steps"]))
+        self.assertNotIn("actions/checkout", str(publish["steps"]))
+        script = "\n".join(step.get("run", "") for step in publish["steps"])
+        self.assertIn("tested_digest", script)
+        self.assertIn("amd64", script)
+        self.assertIn("arm64", script)
+
+    def test_required_tests_cover_stacked_bases_and_aio(self) -> None:
+        """Required tests run for every stacked base without path filtering."""
+        config = workflow_config("tests")
+        triggers = config["on"]
+        self.assertEqual(triggers["pull_request"]["branches"], ["main", "v3", "aio/**"])
+        self.assertNotIn("paths", triggers["pull_request"])
+        images = config["jobs"]["images"]
+        components = {
+            item["name"]: item for item in images["strategy"]["matrix"]["component"]
+        }
+        self.assertIn("aio", components)
+        self.assertEqual(components["aio"]["file"], "docker/aio/Dockerfile")
+        smoke = [
+            step
+            for step in images["steps"]
+            if step.get("name") == "Smoke role startup offline"
+        ]
+        self.assertEqual(len(smoke), 1)
+        self.assertIn("scripts/ci/household_smoke.sh", smoke[0]["run"])
+        gate = config["jobs"]["gate"]
+        self.assertIn("images", gate["needs"])
+
+    def test_household_smoke_script_is_executable_and_valid_bash(self) -> None:
+        """Check the offline role smoke script before CI calls it."""
+        script = WORKFLOWS.parents[1] / "scripts/ci/household_smoke.sh"
+        self.assertTrue(script.is_file())
+        self.assertTrue(os.access(script, os.X_OK))
+        subprocess.run(["bash", "-n", str(script)], check=True)
+        text = script.read_text()
+        self.assertIn("household.status", text)
+        self.assertIn("--health", text)
+        self.assertIn("household.bootstrap split", text)
+        self.assertIn("household.launch", text)
 
     def test_release_tag_guard(self) -> None:
         """Verify tag acceptance and cleanup against a disposable bare remote."""

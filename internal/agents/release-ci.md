@@ -91,22 +91,22 @@ For Pull Request preview links in Cloudflare's native PR status comment, use
 Follow [the transition checklist](../releases/v3-transition.md) before changing
 the GitHub default, branch rules, release policy or image channels.
 
-`preview-images.yml` publishes separate API/worker GHCR preview packages for
-same-repository PRs into `v3` and pushes to `v3`/`preview/**`, using native AMD64
-and ARM64 runners. It checks the actual source commit and installed imports,
-then tags combined manifests by full SHA plus a moving PR/branch alias. Forks
+`preview-images.yml` publishes separate AIO/API/worker GHCR preview packages for
+same-repository PRs into `v3` or `aio/**` and pushes to `v3`/`preview/**`, using native AMD64
+and ARM64 runners. It checks installed imports, then runs the host-side role
+smokes with read-only package access before tagging combined manifests by full SHA plus a moving PR/branch alias. Forks
 and Dependabot events cannot publish. Pin digests for deployments; this workflow
 does not deploy or update stable images.
 
 ## v3 required checks
 
-The `v3` copy of `tests.yml` accepts branch pushes and PRs targeting either
-`main` or `v3`, without path filters. It runs independent frozen API, core
+The `v3` copy of `tests.yml` accepts branch pushes and PRs targeting
+`main`, `v3` or `aio/**`, without path filters. It runs independent frozen API, core
 and worker projects. The workflow on the stable v2 branch has its own path
 filters and API-only suite.
 
 Core/worker jobs build and import installed wheels. `Tests / Required Gate`
-always runs and requires all projects and native AMD64/ARM64 API/worker image
+always runs and requires all projects and native AMD64/ARM64 AIO/API/worker image
 smoke builds to succeed.
 Smoke builds use read-only permissions, no registry login, no publication, no
 path/actor exclusions and no saved checkout credentials, including fork and
