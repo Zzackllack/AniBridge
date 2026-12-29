@@ -1,5 +1,9 @@
 import json
+import subprocess
 from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
 
 from scripts.release import cut_release
 
@@ -15,11 +19,17 @@ def test_apply_release_plan_updates_version_surfaces(
 ) -> None:
     version_file = tmp_path / "VERSION"
     pyproject_file = tmp_path / "pyproject.toml"
+    lock_file = tmp_path / "uv.lock"
     openapi_file = tmp_path / "openapi.json"
     package_file = tmp_path / "package.json"
 
     version_file.write_text("2.4.8\n", encoding="utf-8")
     pyproject_file.write_text('version = "2.4.8"\n', encoding="utf-8")
+    dependency = '[[package]]\nname = "other"\nversion = "2.4.8"\n'
+    lock_file.write_text(
+        dependency + '[[package]]\nname = "anibridge"\nversion = "2.4.7"\n',
+        encoding="utf-8",
+    )
     openapi_file.write_text('{\n  "version": "2.4.8"\n}\n', encoding="utf-8")
     package_file.write_text(
         '{\n  "version": "2.4.8",\n  "private": true\n}\n',
@@ -37,14 +47,44 @@ def test_apply_release_plan_updates_version_surfaces(
         release_type="patch",
         release_tag="v2.4.9",
         previous_tag="v2.4.8",
-        files=("VERSION", "pyproject.toml", "openapi.json", "package.json"),
+        files=("VERSION", "pyproject.toml", "uv.lock", "openapi.json", "package.json"),
     )
     cut_release.apply_release_plan(plan)
 
     assert version_file.read_text(encoding="utf-8") == "2.4.9\n"
     assert pyproject_file.read_text(encoding="utf-8") == 'version = "2.4.9"\n'
+    assert lock_file.read_text(encoding="utf-8") == (
+        dependency + '[[package]]\nname = "anibridge"\nversion = "2.4.9"\n'
+    )
     assert '"version": "2.4.9"' in openapi_file.read_text(encoding="utf-8")
     assert '"version": "2.4.9",' in package_file.read_text(encoding="utf-8")
+
+
+def test_failed_lock_check_prevents_release_refs(tmp_path: Path, monkeypatch) -> None:
+    """Validate the bumped files before creating the release commit or tag."""
+    version = tmp_path / "VERSION"
+    version.write_text("2.6.0\n", encoding="utf-8")
+    monkeypatch.setattr(cut_release, "VERSION_FILE", version)
+    monkeypatch.setattr(cut_release, "git_output", lambda *args: "")
+    apply = Mock()
+    git = Mock()
+    monkeypatch.setattr(cut_release, "apply_release_plan", apply)
+    monkeypatch.setattr(cut_release, "run_git", git)
+
+    def reject_lock(
+        command: list[str], *, cwd: Path, check: bool, timeout: int
+    ) -> None:
+        """Simulate uv rejecting a stale lockfile after the bump."""
+        apply.assert_called_once()
+        assert command == ["uv", "lock", "--check", "--offline"]
+        assert cwd == cut_release.PYPROJECT_FILE.parent
+        assert check and timeout > 0
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(cut_release.subprocess, "run", reject_lock)
+    with pytest.raises(subprocess.CalledProcessError):
+        cut_release.main(["--release-type", "patch", "--apply", "--commit", "--tag"])
+    git.assert_not_called()
 
 
 def test_main_outputs_release_plan_json(tmp_path: Path, monkeypatch) -> None:
@@ -61,6 +101,7 @@ def test_main_outputs_release_plan_json(tmp_path: Path, monkeypatch) -> None:
 
     assert exit_code == 0
     payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert "apps/api/uv.lock" in payload["files"]
     assert payload["next_version"] == "9.8.8"
     assert payload["release_tag"] == "v9.8.8"
 

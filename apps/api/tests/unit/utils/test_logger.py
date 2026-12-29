@@ -101,9 +101,13 @@ def test_every_secret_environment_value_is_fully_redacted_in_system_diagnostics(
         "SHORT_PWD": "abc",
         "SIGNING_KEY": "sensitive-signing-key-90",
     }
-    for name, value in secrets.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("ORDINARY_SETTING", "visible-positive-control")
+    # A runner's hostname can contain "abc". Check the whole report against
+    # known inputs so unrelated environment values cannot resemble a leak.
+    monkeypatch.setattr(
+        system_info.os,
+        "environ",
+        {**secrets, "ORDINARY_SETTING": "visible-positive-control"},
+    )
     messages = []
     monkeypatch.setattr(system_info.logger, "debug", messages.append)
     monkeypatch.setattr(system_info, "_default_route_ip", lambda: None)

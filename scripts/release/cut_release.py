@@ -115,6 +115,7 @@ def build_release_plan(release_type: str) -> ReleasePlan:
         files=(
             display_path(VERSION_FILE),
             display_path(PYPROJECT_FILE),
+            display_path(PYPROJECT_FILE.with_name("uv.lock")),
             display_path(OPENAPI_FILE),
             display_path(DOCS_PACKAGE_FILE),
         ),
@@ -135,11 +136,19 @@ def write_updates(updates: dict[Path, str]) -> None:
 
 
 def apply_release_plan(plan: ReleasePlan) -> None:
+    lock_file = PYPROJECT_FILE.with_name("uv.lock")
     updates = {
         VERSION_FILE: plan.next_version + "\n",
         PYPROJECT_FILE: replace_once(
             PYPROJECT_FILE,
             r'^(version = ")\d+\.\d+\.\d+(")$',
+            rf"\g<1>{plan.next_version}\2",
+        ),
+        # Keep the reviewed dependency graph intact. CI verifies the updated
+        # project entry with uv lock --check before building the release.
+        lock_file: replace_once(
+            lock_file,
+            r'^(name = "anibridge"\nversion = ")\d+\.\d+\.\d+(")$',
             rf"\g<1>{plan.next_version}\2",
         ),
         OPENAPI_FILE: replace_once(
@@ -194,7 +203,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Write the version changes to disk.",
+        help="Write the version changes and verify the updated API lockfile with uv offline.",
     )
     parser.add_argument(
         "--commit",
@@ -236,6 +245,13 @@ def main(argv: list[str] | None = None) -> int:
         if git_output("tag", "-l", plan.release_tag):
             raise SystemExit(f"Tag already exists: {plan.release_tag}")
         apply_release_plan(plan)
+        # Rehearsals and real cuts must validate the same single version bump.
+        subprocess.run(
+            ["uv", "lock", "--check", "--offline"],
+            cwd=PYPROJECT_FILE.parent,
+            check=True,
+            timeout=60,
+        )
 
     if args.commit:
         result.update(create_commit(plan))
