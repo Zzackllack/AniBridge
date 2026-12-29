@@ -1,5 +1,9 @@
 import json
+import subprocess
 from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
 
 from scripts.release import cut_release
 
@@ -54,6 +58,33 @@ def test_apply_release_plan_updates_version_surfaces(
     )
     assert '"version": "2.4.9"' in openapi_file.read_text(encoding="utf-8")
     assert '"version": "2.4.9",' in package_file.read_text(encoding="utf-8")
+
+
+def test_failed_lock_check_prevents_release_refs(tmp_path: Path, monkeypatch) -> None:
+    """Validate the bumped files before creating the release commit or tag."""
+    version = tmp_path / "VERSION"
+    version.write_text("2.6.0\n", encoding="utf-8")
+    monkeypatch.setattr(cut_release, "VERSION_FILE", version)
+    monkeypatch.setattr(cut_release, "git_output", lambda *args: "")
+    apply = Mock()
+    git = Mock()
+    monkeypatch.setattr(cut_release, "apply_release_plan", apply)
+    monkeypatch.setattr(cut_release, "run_git", git)
+
+    def reject_lock(
+        command: list[str], *, cwd: Path, check: bool, timeout: int
+    ) -> None:
+        """Simulate uv rejecting a stale lockfile after the bump."""
+        apply.assert_called_once()
+        assert command == ["uv", "lock", "--check", "--offline"]
+        assert cwd == cut_release.PYPROJECT_FILE.parent
+        assert check and timeout > 0
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(cut_release.subprocess, "run", reject_lock)
+    with pytest.raises(subprocess.CalledProcessError):
+        cut_release.main(["--release-type", "patch", "--apply", "--commit", "--tag"])
+    git.assert_not_called()
 
 
 def test_main_outputs_release_plan_json(tmp_path: Path, monkeypatch) -> None:
