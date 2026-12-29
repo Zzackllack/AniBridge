@@ -90,8 +90,9 @@ Conventions and tips you should follow when editing the CODEOWNERS file:
 - Only `CODEOWNERS`, `.github/CODEOWNERS`, or `docs/CODEOWNERS` are recognized by GitHub.
 - Use @org/team for teams.
 
-External contributors who are not listed receive an informational pull request comment. The
-CODEOWNERS check only blocks malformed rules or owner references that GitHub cannot resolve.
+The read-only PR checks report invalid titles and ownership rules in the Checks tab.
+The ownership check validates the proposed file. Required reviews still use the
+base branch's owners.
 
 ## Pull Request Process
 
