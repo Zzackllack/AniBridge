@@ -60,6 +60,7 @@ def caps(anime: int, movie: int) -> bytes:
 @router.get("/torznab/api")
 async def torznab(request: Request):
     from app.config import (
+        CATALOG_RELEASE_LANGUAGES,
         CATALOG_SITE_CONFIGS,
         INDEXER_API_KEY,
         STRM_FILES_MODE,
@@ -102,6 +103,9 @@ async def torznab(request: Request):
         for provider, options in CATALOG_SITE_CONFIGS.items()
         if provider != "filmo.to"
     }
+    if CATALOG_RELEASE_LANGUAGES:
+        for allowed in languages.values():
+            allowed.intersection_update(CATALOG_RELEASE_LANGUAGES)
     try:
         service = runtime(request)
         if service.search is None:
