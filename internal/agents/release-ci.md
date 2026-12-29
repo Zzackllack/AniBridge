@@ -59,8 +59,9 @@ For Pull Request preview links in Cloudflare's native PR status comment, use
   when `tests.yml` or `pylint-quality.yml` fails, includes captured output in a
   collapsed Markdown details block, and removes each comment once its check
   passes.
-- `codeowners-review.yml` checks the proposed ownership rules and resolves
-  owner references with a read-only token. GitHub enforces approvals separately.
+- `codeowners-review.yml` checks proposed patterns and owner references with
+  a read-only token. Inaccessible teams produce a warning. Confirm their
+  visibility and write access separately. GitHub enforces required reviews.
 - `pylint-quality.yml`: enforces the pylint score gate on branch pushes and pull
   requests, captures failure output for PR feedback, and ignores `v*`
   release-tag pushes.

@@ -73,13 +73,22 @@ jobs:
             };
 
             for (const [index, line] of raw.split(/\r?\n/).entries()) {
-              const trimmed = line.replace(/(^|\s)#.*$/, '').trim();
-              if (!trimmed) continue;
+              const trimmed = line.trimStart();
+              if (!trimmed || trimmed.startsWith('#')) continue;
+
+              // Consume escape pairs only in the pattern. Two backslashes
+              // leave the following whitespace free to delimit the owners.
+              const pattern = trimmed.match(/^(?:\\.|[^\s\\])+/)?.[0];
+              if (!pattern || pattern.startsWith('!') || pattern.startsWith('\\#') ||
+                  /\[[^[\]]+\]/.test(pattern.replace(/\\./g, '_'))) {
+                throw new Error('Unsupported CODEOWNERS pattern on line ' + (index + 1));
+              }
 
               // A pattern alone clears owners inherited from earlier matches.
               hasRules = true;
-              const [, ...owners] = trimmed.split(/\s+/);
+              const owners = trimmed.slice(pattern.length).match(/\S+/g) || [];
               for (const owner of owners) {
+                if (owner.startsWith('#')) break;
                 if (!uniqueOwners.has(owner)) {
                   uniqueOwners.set(owner, { owner, lineNumber: index + 1 });
                 }
@@ -100,9 +109,10 @@ jobs:
               }
 
               const ownerValue = entry.owner.slice(1);
+              const isTeam = ownerValue.includes('/');
               for (let attempt = 0; attempt < 3; attempt += 1) {
                 try {
-                  if (ownerValue.includes('/')) {
+                  if (isTeam) {
                     const [org, team_slug] = ownerValue.split('/', 2);
                     await github.rest.teams.getByName({
                       org,
@@ -115,6 +125,13 @@ jobs:
                   }
                   return;
                 } catch (error) {
+                  // A repository token may lack organization member access.
+                  if (isTeam && (error.status === 404 ||
+                      (error.status === 403 && !isRateLimited(error)))) {
+                    core.warning('Could not verify ' + entry.owner + ' on line ' + entry.lineNumber +
+                      '. Confirm that the team is visible and has write access.');
+                    return;
+                  }
                   if (error.status === 404) {
                     unresolvedOwners.push(entry);
                     return;
