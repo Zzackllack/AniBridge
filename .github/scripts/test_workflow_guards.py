@@ -92,7 +92,11 @@ class WorkflowGuards(unittest.TestCase):
                 self.check_codeowners(error)
 
     def test_release_tag_guard(self) -> None:
-        script = steps("release-on-tag", "reject-manual-release-tags")[-1]["run"]
+        guard_steps = steps("release-on-tag", "reject-manual-release-tags")
+        checkout = guard_steps[0]["with"]
+        self.assertEqual(checkout["ref"], "refs/heads/main")
+        self.assertEqual(checkout["fetch-depth"], 0)
+        script = guard_steps[-1]["run"]
         self.git("init", "--bare", "-q", "-b", "main", "remote.git")
         self.git("remote", "add", "origin", "remote.git")
 
@@ -106,7 +110,9 @@ class WorkflowGuards(unittest.TestCase):
             self.git("tag", "-a", name, "-m", "Release")
             self.git("push", "-q", "origin", f"refs/tags/{name}")
 
-        def guard(name: str, *, accepted: bool, retained: bool) -> None:
+        def guard(
+            name: str, *, accepted: bool, retained: bool, event_sha: str | None = None
+        ) -> None:
             ref = f"refs/tags/{name}"
             result = subprocess.run(
                 ["bash", "-ec", script],
@@ -116,7 +122,7 @@ class WorkflowGuards(unittest.TestCase):
                 env={
                     **self.env,
                     "GITHUB_REF": ref,
-                    "GITHUB_SHA": self.git("rev-parse", f"{ref}^{{commit}}"),
+                    "GITHUB_SHA": event_sha or self.git("rev-parse", f"{ref}^{{}}"),
                 },
             )
             self.assertEqual(result.returncode == 0, accepted, result.stderr)
@@ -141,6 +147,29 @@ class WorkflowGuards(unittest.TestCase):
         tag("v2.6.4", "Manual tag")
         self.git("push", "-q", "--force", "origin", "main:refs/tags/v2.6.4")
         guard("v2.6.4", accepted=False, retained=True)
+
+        # A tag can point to an object that cannot be checked out as a commit.
+        fixture = self.repo / "fixture"
+        fixture.write_text("tag target", encoding="utf-8")
+        blob = self.git("hash-object", "-w", "fixture")
+        self.git("tag", "v2.6.5", blob)
+        self.git("tag", "-a", "v2.6.6", "HEAD^{tree}", "-m", "Tree")
+        self.git("push", "-q", "origin", "refs/tags/v2.6.5", "refs/tags/v2.6.6")
+        guard(
+            "v2.6.5",
+            accepted=False,
+            retained=True,
+            event_sha=self.git("rev-parse", "main"),
+        )
+        with self.subTest(target="blob"):
+            guard("v2.6.5", accepted=False, retained=False)
+        with self.subTest(target="annotated tree"):
+            guard(
+                "v2.6.6",
+                accepted=False,
+                retained=False,
+                event_sha=self.git("rev-parse", "refs/tags/v2.6.6"),
+            )
 
 
 if __name__ == "__main__":

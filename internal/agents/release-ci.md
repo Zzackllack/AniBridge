@@ -76,7 +76,8 @@ For Pull Request preview links in Cloudflare's native PR status comment, use
   creates the release commit and tag in CI, builds release artifacts, publishes
   versioned GHCR images, and creates the GitHub release.
 - `release-on-tag.yml` requires a v2 tag, matching release subject and commit
-  reachable from a freshly fetched `main`. It removes invalid tags only if the
-  checked object is unchanged. Git errors leave tags intact for investigation.
+  reachable from a freshly fetched `main`. When the workflow runs it removes
+  invalid tags, including blob and tree targets, only if the inspected object
+  is unchanged. Git errors leave tags intact for investigation.
   Use a tag ruleset to enforce who may create tags. Run the offline regression
   checks with `uv run .github/scripts/test_workflow_guards.py` (Git and Node).
