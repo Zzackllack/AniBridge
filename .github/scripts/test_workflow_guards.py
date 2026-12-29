@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 import unittest
 
 import yaml
@@ -139,6 +139,7 @@ class WorkflowGuards(unittest.TestCase):
                 self.check_codeowners(error)
 
     def test_release_tag_guard(self) -> None:
+        """Verify tag acceptance and cleanup against a disposable bare remote."""
         guard_steps = steps("release-on-tag", "reject-manual-release-tags")
         checkout = guard_steps[0]["with"]
         self.assertEqual(checkout["ref"], "refs/heads/main")
@@ -147,7 +148,8 @@ class WorkflowGuards(unittest.TestCase):
         self.git("init", "--bare", "-q", "-b", "main", "remote.git")
         self.git("remote", "add", "origin", "remote.git")
 
-        def tag(name: str, subject: str | None = None) -> None:
+        def tag(name: str, subject: Optional[str] = None) -> None:
+            """Publish an annotated test tag with a chosen commit subject."""
             self.git(
                 "commit",
                 "--allow-empty",
@@ -158,8 +160,13 @@ class WorkflowGuards(unittest.TestCase):
             self.git("push", "-q", "origin", f"refs/tags/{name}")
 
         def guard(
-            name: str, *, accepted: bool, retained: bool, event_sha: str | None = None
+            name: str,
+            *,
+            accepted: bool,
+            retained: bool,
+            event_sha: Optional[str] = None,
         ) -> None:
+            """Check both the workflow exit status and the remote tag state."""
             ref = f"refs/tags/{name}"
             result = subprocess.run(
                 ["bash", "-ec", script],
