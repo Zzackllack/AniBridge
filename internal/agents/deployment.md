@@ -8,6 +8,10 @@
 - Non-root user `appuser` (UID/GID configurable).
 - Healthcheck hits `/health` every 30s.
 - Entrypoint: `docker/entrypoint.sh` sets UID/GID and ensures directories.
+- Build arg `ANIBRIDGE_BROWSER` (default `false`): `true` adds Patchright's
+  Chromium under `/opt/ms-playwright`, its runtime libraries, Xvfb and one font
+  in a single layer, for `BROWSER_CHALLENGE_SOLVING`. Published images keep
+  the default (no browser).
 
 ## Entrypoint Script (`docker/entrypoint.sh`)
 

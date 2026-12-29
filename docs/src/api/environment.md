@@ -80,7 +80,16 @@ appears, use manual import or disable “Analyze video files” in Sonarr. See
 - `PROVIDER_REDIRECT_RETRIES` (default: `2`)
 - `PROVIDER_CHALLENGE_BACKOFF_SECONDS` (default: `300`) — suggested retry
   delay included in verification-required errors. AniBridge does not sleep in
-  the worker or launch a browser to solve challenges.
+  the worker. With browser solving enabled, it is also the per-host pause after
+  a failed browser attempt.
+- `BROWSER_CHALLENGE_SOLVING` (default: `false`) — opt-in browser fallback for
+  Serienstream's redirect gate and VOE's DDoS-Guard page. Requires an image
+  built with `--build-arg ANIBRIDGE_BROWSER=true`. Off: no browser is started.
+- `BROWSER_CHALLENGE_TIMEOUT_SECONDS` (default: `90`, minimum `10`) — time one
+  browser verification may spend on the challenge (plus up to about 60 s for
+  browser start-up and page loads), and the longest wait for a free browser
+  slot. A request also waits for at most one verification already running for
+  the same host (this timeout plus 60 s).
 - Supported languages: `German Dub`, `German Sub`, `English Sub`, `English Dub`, `Deutsch` (megakino)
 
 ## Title Resolution

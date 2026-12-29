@@ -60,7 +60,46 @@ Episode metadata is fetched only from the configured `STO_BASE_URL`, with TLS
 verification and bounded redirects. AniBridge does not inherit upstream's
 automatic mirror or raw-IP fallback. If Serienstream returns a CAPTCHA or
 Turnstile document, the request fails with a verification-required error;
-interactive browser solving is not part of the default runtime.
+browser solving is not part of the default runtime.
+
+### Verification gate
+
+Serienstream's `/r?t=...` provider links no longer redirect directly. Until
+the episode page's player modal has passed its ALTCHA/Turnstile check, they
+return a small `frameBridge` document instead. By default AniBridge reports
+this as a verification-required error (it is not a VOE failure).
+
+Opt in with `BROWSER_CHALLENGE_SOLVING=true` and an image built with
+`--build-arg ANIBRIDGE_BROWSER=true`:
+
+```bash
+docker build -f apps/api/Dockerfile --build-arg ANIBRIDGE_BROWSER=true \
+  -t anibridge:browser .
+```
+
+AniBridge then opens the episode page in the bundled aniworld package's
+Chromium (headed, inside Xvfb), clicks the requested provider, lets the
+check finish without user interaction and takes the provider URL. The browser's
+cookies are kept for that host only and are never sent to another host, so
+later episodes resolve over plain HTTP until the session expires. VOE's
+DDoS-Guard page, when it appears, is handled the same way: the HTML the browser
+received is decoded. Challenges that need a human (for example an hCaptcha
+image puzzle) are not attempted.
+
+Limits:
+
+- One browser runs at a time. A request waits for at most one verification
+  already running for the same host (up to `BROWSER_CHALLENGE_TIMEOUT_SECONDS`
+  plus 60 s), then for a free browser slot (up to
+  `BROWSER_CHALLENGE_TIMEOUT_SECONDS`); at most `MAX_CONCURRENCY` requests wait.
+- One verification spends at most `BROWSER_CHALLENGE_TIMEOUT_SECONDS` on the
+  challenge, plus up to about 60 s for browser start-up and page loads.
+- After a failed attempt the host is paused for
+  `PROVIDER_CHALLENGE_BACKOFF_SECONDS`.
+- The browser can only reach public addresses. Chromium runs through a
+  loopback-only proxy that applies AniBridge's public-address check to every
+  connection, including redirects, so a page cannot send it to `localhost`,
+  your LAN or containers sharing its network.
 
 ## Configuration
 

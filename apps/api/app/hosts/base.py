@@ -8,6 +8,10 @@ from urllib.parse import urlsplit
 HostResolver = Callable[[str], Optional[str]]
 
 
+def _always_available() -> bool:
+    return True
+
+
 @dataclass(frozen=True, slots=True)
 class VideoHost:
     """Describe one supported video host and how to extract its direct URL."""
@@ -15,6 +19,11 @@ class VideoHost:
     name: str
     hints: tuple[str, ...]
     resolver: HostResolver
+    available: Callable[[], bool] = _always_available
+
+    def is_available(self) -> bool:
+        """Return whether the installed extractor backend supports this host."""
+        return self.available()
 
     def matches(self, url: str) -> bool:
         """Return whether this host can handle the given embed URL."""

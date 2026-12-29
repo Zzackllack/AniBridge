@@ -296,3 +296,114 @@ def _reject_private_address(host: str) -> tuple[str, ...]:
     if host == "127.0.0.1":
         raise ValueError("private")
     return ("93.184.216.34",)
+
+
+# Serienstream's /r?t= response since its redirect gate (abridged, live 2026-12).
+STO_REDIRECT_GATE = """<!DOCTYPE html><html lang="de"><head><title></title></head>
+<body><script>(function () {
+    var t = "eyJpdiI6IjEifQ==";
+    if (window.top === window.self) {
+        window.location.replace("https:\\/\\/serienstream.to"); return;
+    }
+    window.parent.postMessage({type: 'frameBridge', v: 1, t: t}, origin);
+})();</script></body></html>"""
+# DDoS-Guard challenge as recorded in aniworld's PR #392 tests.
+DDOS_GUARD_CHALLENGE = "<title>DDoS-Guard</title>Checking your browser"
+DDOS_GUARD_SCRIPT_CHALLENGE = (
+    "<html><title>Just a moment</title>Checking your browser before accessing"
+    "<script src='/.well-known/ddos-guard/js-challenge/index.js'></script></html>"
+)
+
+
+@pytest.mark.parametrize(
+    ("html", "status_code"),
+    [
+        (STO_REDIRECT_GATE, 200),
+        (DDOS_GUARD_CHALLENGE, 403),
+        (DDOS_GUARD_SCRIPT_CHALLENGE, 200),
+    ],
+)
+def test_gate_and_ddos_guard_pages_require_verification(html, status_code, monkeypatch):
+    """The s.to redirect gate and DDoS-Guard are challenges, not 'no source'."""
+    monkeypatch.setattr(
+        provider_policy,
+        "_request_pinned_https",
+        lambda url, **_kwargs: FakeResponse(status_code, url, text=html),
+    )
+    with pytest.raises(ProviderVerificationRequiredError):
+        provider_policy.fetch_verified_response(
+            "https://serienstream.to/r?t=x",
+            stage="VOE redirect",
+            timeout_seconds=4,
+        )
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        # Episode page that only loads the gate's module script.
+        '<div id="episode-redirect-gate-root" '
+        'data-redirect-gate-tier="turnstile_altcha"></div><script type="module" '
+        'src="/build/assets/episode-redirect-gate-C_Px7kjn.js"></script>',
+        # Ordinary VOE page served through DDoS-Guard's proxy.
+        "<html><head><title>VOE</title></head>"
+        "<script>window.location.href='https://mirror.example/e/a';</script>",
+    ],
+)
+def test_gate_script_and_ddos_guard_proxy_are_not_false_positives(html):
+    """Only the challenge documents themselves are classified."""
+    assert not provider_policy.looks_like_verification_page(html)
+
+
+def test_credentials_are_dropped_when_a_redirect_changes_host(monkeypatch):
+    """Session cookies for s.to must not reach the video host it redirects to."""
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def _request(url, **kwargs):
+        seen.append((url, dict(kwargs["headers"])))
+        if url.startswith("https://serienstream.to/r"):
+            return FakeResponse(302, url, headers={"Location": "https://voe.sx/e/abc"})
+        if url == "https://voe.sx/e/abc":
+            return FakeResponse(
+                302, url, headers={"Location": "https://serienstream.to/back"}
+            )
+        return FakeResponse(200, url, text="<html>player</html>")
+
+    monkeypatch.setattr(provider_policy, "_request_pinned_https", _request)
+    provider_policy.fetch_verified_response(
+        "https://serienstream.to/r?t=x",
+        stage="VOE redirect",
+        timeout_seconds=4,
+        headers={
+            "Cookie": "laravel_session=secret",
+            "Authorization": "Bearer t",
+            "User-Agent": "UA",
+        },
+    )
+
+    assert seen[0][1]["Cookie"] == "laravel_session=secret"
+    for url, hop_headers in seen[1:]:
+        assert "Cookie" not in hop_headers, url
+        assert "Authorization" not in hop_headers, url
+        assert hop_headers["User-Agent"] == "UA"
+    # Credentials stay dropped even if the chain returns to the first host.
+    assert seen[-1][0] == "https://serienstream.to/back"
+
+
+def test_classified_errors_carry_the_challenged_url(monkeypatch):
+    """The URL at the end of the redirect chain is kept on the error."""
+
+    def _request(url, **_kwargs):
+        if url.startswith("https://serienstream.to/r"):
+            return FakeResponse(302, url, headers={"Location": "https://voe.sx/e/abc"})
+        return FakeResponse(403, url, text=DDOS_GUARD_CHALLENGE)
+
+    monkeypatch.setattr(provider_policy, "_request_pinned_https", _request)
+    with pytest.raises(ProviderVerificationRequiredError) as exc_info:
+        provider_policy.fetch_verified_response(
+            "https://serienstream.to/r?t=x",
+            stage="VOE redirect",
+            timeout_seconds=4,
+        )
+    assert exc_info.value.url == "https://voe.sx/e/abc"
+    assert exc_info.value.host == "voe.sx"

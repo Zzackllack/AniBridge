@@ -21,6 +21,17 @@ def _get_registry_extractor(function_name: str):
     return None
 
 
+def upstream_extractor_available(function_name: str) -> bool:
+    """Return whether the installed aniworld still registers an extractor.
+
+    aniworld 5.1 removed its Streamtape, LoadX and Luluvdo extractors; their
+    AniBridge host entries stay so existing ``PROVIDER_ORDER`` values remain
+    valid, but resolution skips them without any network request.
+    """
+    prepare_aniworld_home()
+    return _get_registry_extractor(function_name) is not None
+
+
 def resolve_via_aniworld(
     *,
     module_name: str,

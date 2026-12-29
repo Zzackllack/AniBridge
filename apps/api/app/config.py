@@ -367,6 +367,21 @@ logger.debug(
     PROVIDER_CHALLENGE_BACKOFF_SECONDS,
 )
 
+# Opt-in browser fallback for Serienstream's redirect gate and VOE's
+# DDoS-Guard page. Uses the bundled aniworld/Patchright Chromium, so it needs
+# an image built with ANIBRIDGE_BROWSER=true. Off by default: AniBridge then
+# never starts a browser and reports a verification-required error instead.
+BROWSER_CHALLENGE_SOLVING = _as_bool(os.getenv("BROWSER_CHALLENGE_SOLVING"), False)
+BROWSER_CHALLENGE_TIMEOUT_SECONDS = max(
+    10,
+    _as_non_negative_int(os.getenv("BROWSER_CHALLENGE_TIMEOUT_SECONDS"), 90),
+)
+logger.debug(
+    "BROWSER_CHALLENGE_SOLVING={}, BROWSER_CHALLENGE_TIMEOUT_SECONDS={}",
+    BROWSER_CHALLENGE_SOLVING,
+    BROWSER_CHALLENGE_TIMEOUT_SECONDS,
+)
+
 # --- Parallelität ---
 # Anzahl gleichzeitiger Downloads (Thread-Pool-Größe)
 MAX_CONCURRENCY = int(os.getenv("MAX_CONCURRENCY", "3"))

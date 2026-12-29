@@ -31,7 +31,12 @@
 - `apps/api/app/core/downloader` orchestrates video-host fallback and progress updates.
 - Serienstream episode metadata uses the local v2 parser and configured
   verified origin. VOE uses the upstream pure HTML decoder behind a local
-  bounded transport; default requests never launch a browser solver.
+  bounded transport; default requests never launch a browser solver. Only
+  `BROWSER_CHALLENGE_SOLVING=true` lets `browser_challenge.py` call aniworld's
+  `solve_sto_modal` / `solve_captcha_page` (one browser, cookies per host).
+  That browser runs through `browser_proxy.py`, a loopback-only proxy that
+  enforces the transport's public-address policy on every connection,
+  including redirect hops that Playwright routes cannot see.
 - `apps/api/app/hosts` wraps direct-video hosts (VOE, Filemoon, Streamtape,
   Vidmoly, Doodstream, LoadX, Luluvdo, Vidoza, GXPlayer) separately from
   catalogue-site providers.

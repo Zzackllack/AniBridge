@@ -15,10 +15,14 @@ class ProviderResolutionError(DownloadError):
         stage: str,
         status_code: int | None = None,
         host: str | None = None,
+        url: str | None = None,
     ) -> None:
         self.stage = stage
         self.status_code = status_code
         self.host = host
+        # The URL whose response was classified, e.g. the challenged page
+        # at the end of a redirect chain. Not logged: it may carry tokens.
+        self.url = url
         super().__init__(message)
 
 
@@ -37,6 +41,7 @@ class ProviderVerificationRequiredError(ProviderResolutionError):
         status_code: int | None = None,
         host: str | None = None,
         retry_after_seconds: int | None = None,
+        url: str | None = None,
     ) -> None:
         self.retry_after_seconds = retry_after_seconds
         super().__init__(
@@ -44,6 +49,7 @@ class ProviderVerificationRequiredError(ProviderResolutionError):
             stage=stage,
             status_code=status_code,
             host=host,
+            url=url,
         )
 
 

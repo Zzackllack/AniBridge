@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from typing import Any, Mapping
 from urllib.parse import urljoin, urlparse
@@ -16,6 +17,8 @@ from .errors import (
 )
 
 _MAX_HTTP_REDIRECTS = 8
+# Never forwarded once a redirect leaves the host the caller asked for.
+_CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
 
 
 def describe_url(url: str) -> str:
@@ -26,6 +29,9 @@ def describe_url(url: str) -> str:
     return "<invalid-url>"
 
 
+_DDOS_GUARD_TITLE = re.compile(r"<title>\s*ddos-guard\s*</title>")
+
+
 def looks_like_verification_page(html: str) -> bool:
     """Recognize challenge documents while avoiding script-only false positives."""
     lowered = (html or "").lower()
@@ -34,7 +40,14 @@ def looks_like_verification_page(html: str) -> bool:
         ("cf-turnstile", "verify you are human"),
         ("stream wird vorbereitet", "captcha"),
         ("challenge-platform", "cf-turnstile-response"),
+        # Serienstream's redirect gate: /r?t=... hands its token to the
+        # episode page's player modal instead of redirecting.
+        ("framebridge", "postmessage"),
+        # DDoS-Guard's JavaScript challenge (seen on VOE).
+        ("/.well-known/ddos-guard/", "checking your browser"),
     )
+    if _DDOS_GUARD_TITLE.search(lowered):
+        return True
     return any(first in lowered and second in lowered for first, second in marker_pairs)
 
 
@@ -187,7 +200,8 @@ def _validate_request_url(url: str, *, stage: str) -> tuple[str, int, str]:
 
 def _raise_for_response(response: requests.Response, *, stage: str) -> None:
     status_code = int(response.status_code)
-    host = urlparse(str(response.url)).hostname
+    url = str(response.url)
+    host = urlparse(url).hostname
     body = response.text or ""
     if looks_like_verification_page(body):
         raise ProviderVerificationRequiredError(
@@ -195,6 +209,7 @@ def _raise_for_response(response: requests.Response, *, stage: str) -> None:
             stage=stage,
             status_code=status_code,
             host=host,
+            url=url,
         )
     if status_code in {404, 410}:
         raise SourceUnavailableError(
@@ -202,6 +217,7 @@ def _raise_for_response(response: requests.Response, *, stage: str) -> None:
             stage=stage,
             status_code=status_code,
             host=host,
+            url=url,
         )
     if status_code >= 400:
         raise ProviderTransportError(
@@ -209,6 +225,7 @@ def _raise_for_response(response: requests.Response, *, stage: str) -> None:
             stage=stage,
             status_code=status_code,
             host=host,
+            url=url,
         )
 
 
@@ -223,6 +240,8 @@ def fetch_verified_response(
     """Fetch a URL with verified TLS and a bounded, SSRF-safe redirect chain."""
     current_url = url
     expected_origin = allowed_origin.rstrip("/") if allowed_origin else None
+    origin_host = (urlparse(url).hostname or "").lower()
+    hop_headers = dict(headers or {})
 
     for _redirect_number in range(_MAX_HTTP_REDIRECTS + 1):
         if expected_origin and describe_url(current_url) != expected_origin:
@@ -232,13 +251,21 @@ def fetch_verified_response(
                 host=urlparse(current_url).hostname,
             )
         host, port, address = _validate_request_url(current_url, stage=stage)
+        if host.lower() != origin_host:
+            # Cookies and credentials belong to the requested host only; drop
+            # them for good once a redirect crosses to another host.
+            hop_headers = {
+                name: value
+                for name, value in hop_headers.items()
+                if name.lower() not in _CREDENTIAL_HEADERS
+            }
         try:
             response = _request_pinned_https(
                 current_url,
                 address=address,
                 hostname=host,
                 port=port,
-                headers=headers or {},
+                headers=hop_headers,
                 timeout_seconds=timeout_seconds,
             )
         except requests.RequestException as exc:
