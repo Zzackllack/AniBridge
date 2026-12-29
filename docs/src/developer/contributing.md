@@ -8,9 +8,17 @@ outline: deep
 Thank you for your interest in improving AniBridge! The following guidelines will help you get
 started.
 
+## Choosing a branch
+
+Start new work from `v3` and target `v3` in your pull request. For a stable v2
+fix, branch from `main` and target `main`. Bring applicable fixes forward to
+`v3` in a separate PR. Keep each PR independently reviewable. For dependent
+changes, use a [GitHub stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests)
+with the bottom PR targeting the intended branch.
+
 ## Code of Conduct
 
-Please read and adhere to our [Code of Conduct](https://github.com/zzackllack/AniBridge/blob/main/.github/CODE_OF_CONDUCT.md "AniBridge code of conduct").
+Please read and adhere to our [Code of Conduct](https://github.com/zzackllack/AniBridge/blob/v3/.github/CODE_OF_CONDUCT.md "AniBridge code of conduct").
 
 ## Development Setup
 
@@ -87,7 +95,7 @@ We follow the [Conventional Commits specification](https://www.conventionalcommi
 
 ## Codeowners
 
-The codeowners for this repository are listed in the [CODEOWNERS](https://github.com/zzackllack/AniBridge/blob/main/.github/CODEOWNERS "AniBridge CODEOWNERS file") file. Please update it as necessary when making changes to the codebase.
+The codeowners for this repository are listed in the [CODEOWNERS](https://github.com/zzackllack/AniBridge/blob/v3/.github/CODEOWNERS "AniBridge CODEOWNERS file") file. Please update it as necessary when making changes to the codebase.
 
 Conventions and tips you should follow when editing the CODEOWNERS file:
 

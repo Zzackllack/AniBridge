@@ -31,7 +31,9 @@
 
 ## Docs Build (Cloudflare)
 
-Cloudflare uses `npm ci` for docs builds. Because this repo uses `vitepress@2.0.0-alpha.*`, npm may treat it as not satisfying peer ranges unless peer checks are relaxed. We ship `docs/.npmrc` with `legacy-peer-deps=true` to make CI installs deterministic.
+Build with `pnpm --prefix docs install --frozen-lockfile` followed by
+`pnpm --prefix docs run build`. Verify Cloudflare's production branch and
+build settings separately before switching the GitHub default.
 
 For Pull Request preview links in Cloudflare's native PR status comment, use
 `npx wrangler versions upload` as the Cloudflare Builds deploy command and keep
@@ -83,24 +85,23 @@ For Pull Request preview links in Cloudflare's native PR status comment, use
 
 ## v3 integration and preview images
 
-`main` remains default/stable; `v3` is the protected next-major integration base.
+`v3` is the development base. `main` remains the stable v2 release source.
 Follow [the transition checklist](../releases/v3-transition.md) before changing
-defaults, release policy or image channels. The catalog PR is ongoing private-pilot
-work, not a release declaration.
+the GitHub default, branch rules, release policy or image channels.
 
 `preview-images.yml` publishes separate API/worker GHCR preview packages for
 same-repository PRs into `v3` and pushes to `v3`/`preview/**`, using native AMD64
 and ARM64 runners. It checks the actual source commit and installed imports,
 then tags combined manifests by full SHA plus a moving PR/branch alias. Forks
 and Dependabot events cannot publish. Pin digests for deployments; this workflow
-does not deploy or update stable images. Broader required tests remain a
-transition checklist item.
+does not deploy or update stable images.
 
-## Catalog follow-up gate
+## v3 required checks
 
 `tests.yml` now runs independent frozen API/core/worker projects on branch pushes
-and PRs into `main` and `v3`, without path filters. Core/worker jobs build and
-import actual installed wheels. `Tests / Required Gate` always runs and requires
+and PRs into `v3`, without path filters. The v2 branch has its own workflows.
+Core/worker jobs build and import actual installed wheels.
+`Tests / Required Gate` always runs and requires
 all projects and native AMD64/ARM64 API/worker image smoke builds to succeed.
 Smoke builds use read-only permissions, no registry login, no publication, no
 path/actor exclusions and no saved checkout credentials, including fork and
@@ -120,7 +121,6 @@ Effective v3 protection requires both `Conventional Commit Title` and
 `Tests / Required Gate` from GitHub Actions. The aggregate gate rejects failed,
 cancelled or skipped dependencies; path-filtered publishing checks cannot replace
 it. Existing review, code-scanning and bypass rules remain separate constraints.
-The draft PR still targets v3; main remains default.
 
 Ruff uses check-only lint and format jobs. Workflow permissions are contents:read,
 checkout persists no credentials, and main/v3 PRs run without path filtering.

@@ -1,7 +1,10 @@
 version: 2
 updates:
+  # The default branch serves development, including security updates.
   - package-ecosystem: "uv"
     directories: ["/apps/api", "/apps/catalog-worker", "/packages/catalog-core"]
+    commit-message:
+      prefix: "build(deps)"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -10,8 +13,6 @@ updates:
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
-    reviewers:
-      - "Zzackllack"
     groups:
       python:
         patterns:
@@ -19,6 +20,8 @@ updates:
 
   - package-ecosystem: "npm"
     directory: "/docs"
+    commit-message:
+      prefix: "build(deps)"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -27,8 +30,6 @@ updates:
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
-    reviewers:
-      - "Zzackllack"
     groups:
       docs:
         patterns:
@@ -36,6 +37,8 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    commit-message:
+      prefix: "build(deps)"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -44,8 +47,6 @@ updates:
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
-    reviewers:
-      - "Zzackllack"
     groups:
       actions:
         patterns:
@@ -53,6 +54,8 @@ updates:
 
   - package-ecosystem: "docker"
     directories: ["/apps/api", "/apps/catalog-worker"]
+    commit-message:
+      prefix: "build(deps)"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -61,5 +64,50 @@ updates:
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
-    reviewers:
-      - "Zzackllack"
+
+  # Version updates for stable v2 after v3 becomes the default. Keep the
+  # project list in sync with main, which has no catalog worker or core.
+  - package-ecosystem: "uv"
+    directory: "/apps/api"
+    target-branch: "main"
+    commit-message:
+      prefix: "build(deps)"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies"]
+    groups:
+      stable-python:
+        patterns: ["*"]
+  - package-ecosystem: "npm"
+    directory: "/docs"
+    target-branch: "main"
+    commit-message:
+      prefix: "build(deps)"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies"]
+    groups:
+      stable-docs:
+        patterns: ["*"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "main"
+    commit-message:
+      prefix: "build(deps)"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies"]
+    groups:
+      stable-actions:
+        patterns: ["*"]
+  - package-ecosystem: "docker"
+    directory: "/apps/api"
+    target-branch: "main"
+    commit-message:
+      prefix: "build(deps)"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies"]
+    groups:
+      stable-docker:
+        patterns: ["*"]
