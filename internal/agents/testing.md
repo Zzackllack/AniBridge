@@ -96,3 +96,29 @@ Open unverified acceptance work stays in
 The patched-certifi regression is an installed-environment security tripwire,
 not a provider-behavior test. Run it in candidate images as well as local uv
 environments; local success does not establish deployed package identity.
+
+## Household acceptance
+
+Exercise the three image roles with `scripts/ci/household_smoke.sh` and a
+local tag or pulled digest. Run `scripts/acceptance/household-recovery.sh IMAGE`
+on the AIO image. Both scripts create isolated Docker state. Never point
+fixtures at operator volumes. A process health check can pass during initial
+discovery. Require an ID-matched release to claim readiness for a client.
+
+Run `uv run --project apps/api python scripts/household/bench.py --mode aio`
+and repeat with `split` and `baseline` on a cgroup v2 Docker host. Preload
+the household images selected by the Compose environment. For the comparison
+build the old API and worker Dockerfiles from the same base checkout as
+`anibridge-query-api:aio-baseline` and `anibridge-query-worker:aio-baseline`.
+The harness checks network isolation, mounts fixture fetchers, exercises
+discovery through Torznab and samples whole service cgroups. Run
+`scripts/household/switch.py` with the same Python command to test stopped
+switches and last-good reads. Use `scripts/catalog/query_pilot/household_restore.py`
+for disposable WAL-inclusive migration and rollback checks.
+
+For separate real-client checks tag the candidate split images locally as
+`anibridge-query-api:TAG` and `anibridge-query-worker:TAG`. Run
+`scripts/acceptance/household-clients.sh TAG tv` and repeat with `movie`.
+Compose 2.24.4+ is required for the mount override. Only the tester gets
+client configuration. These use public metadata lookups, preseeded catalogs
+and generated files. They retain the uniquely named project volumes.

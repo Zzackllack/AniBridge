@@ -90,3 +90,13 @@ Writable state must enforce process-lock exclusion; move unsafe Mac binds throug
 a reviewed consistent backup plan instead of bypassing the guard. Maintain a
 WAL-inclusive backup and retain newer observations during code rollback. Current
 acceptance/release gaps are in [ISSUES.md](../specs/020-catalog-query-api-evaluation/ISSUES.md).
+
+## Household previews
+
+Use [the household guide](../../docs/src/guide/household.md) for a new v3
+installation. The two Compose files share paths and a project name. Stop the
+old project and preserve a coherent backup before switching. Never run both
+against one ledger. The split API and worker entrypoints still support the
+independent pilot. The preset overrides those entrypoints explicitly.
+The AIO build uses the same pinned Python, uv and patched SQLite inputs.
+Keep all three Dockerfiles aligned when updating those pins.

@@ -5,6 +5,8 @@ outline: deep
 
 # Quickstart
 
+For a local catalog, see [Self-host the v3 preview](/guide/household). The stable `latest` image remains on v2.
+
 Get AniBridge running in minutes. Pick one of the methods below.
 
 ## Video walkthrough

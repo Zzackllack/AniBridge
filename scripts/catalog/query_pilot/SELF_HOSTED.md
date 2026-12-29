@@ -1,5 +1,7 @@
 # Search-driven indexing on a single Linux host
 
+For a new pull-only installation, use the [v3 household guide](../../../docs/src/guide/household.md). This source-based setup remains available for existing operators.
+
 Use this optional setup for a private household catalog. Sonarr and Radarr
 send Torznab searches to AniBridge. They keep their API keys and library
 access. The existing worker collects provider data and checks canonical

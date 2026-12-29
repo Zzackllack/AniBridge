@@ -12,6 +12,8 @@ AniBridge is a minimal FastAPI service that bridges anime, series, and movie str
 
 ![AniWorld-Badge](./img/aniworld-badge.svg) ![Serienstream-Badge](./img/serienstream-badge.svg) ![Megakino-Badge](./img/megakino-badge.svg)
 
+For a local catalog, see [Self-host the v3 preview](../docs/src/guide/household.md). The stable `latest` image remains on v2.
+
 ## Features
 
 - **Torznab endpoint** that indexes available releases from AniWorld, Serienstream (s.to), and megakino, plus optional Filmo movies in catalog query mode.
