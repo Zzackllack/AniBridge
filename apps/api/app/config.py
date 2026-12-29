@@ -206,7 +206,15 @@ if QBIT_PUBLIC_SAVE_PATH:
         pass
 
 # ---- Multi-Site Catalogue Configuration ----
-# Comma-separated list of enabled catalogues (aniworld.to, s.to, megakino, filmo.to)
+# Optional intersection with the non-Filmo query language defaults.
+CATALOG_RELEASE_LANGUAGES = frozenset(
+    value.strip()
+    for value in os.getenv("CATALOG_RELEASE_LANGUAGES", "").split(",")
+    if value.strip()
+)
+if not CATALOG_RELEASE_LANGUAGES <= {"de-dub", "en-dub", "de-sub", "en-sub"}:
+    raise ValueError("invalid CATALOG_RELEASE_LANGUAGES")
+
 CATALOG_SITES = os.getenv("CATALOG_SITES", "aniworld.to,s.to,megakino").strip()
 CATALOG_SITES_LIST = list(
     dict.fromkeys(s.strip() for s in CATALOG_SITES.split(",") if s.strip())
