@@ -45,32 +45,30 @@ winget install --id=astral-sh.uv  -e
 
 ### Setting up the development environment
 
+Use `--branch v3` for development. For a stable v2 fix, replace it with
+`--branch main`. Run the following commands from the directory where you
+want to clone AniBridge.
+
 ```bash
-git clone https://github.com/zzackllack/AniBridge.git
-cd AniBridge
+git clone --branch v3 https://github.com/zzackllack/AniBridge.git
+cd AniBridge/apps/api
 uv sync --frozen
 ```
 
-Run the application locally with:
+Run the application from `apps/api`:
 
 ```bash
-uv run python -m app.main
-```
-
-Or directly with Python:
-
-```bash
-python -m app.main
+uv run --frozen python -m app.main
 ```
 
 Test changes to github workflows using a tool like [act](https://github.com/nektos/act).
 
 ## Testing
 
-Before submitting a pull request ensure that all tests pass:
+Run the API tests from `apps/api` before submitting a pull request.
 
 ```bash
-pytest
+uv run --frozen pytest
 ```
 
 ## Code Style
