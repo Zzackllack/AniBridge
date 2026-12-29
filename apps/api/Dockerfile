@@ -48,6 +48,9 @@ COPY --from=deps /app/catalog-core-wheel.sha256 /app/catalog-core-wheel.sha256
 COPY apps/api/app/ ./app/
 COPY VERSION ./
 COPY apps/api/alembic.ini ./alembic.ini
+COPY docker/household /opt/household
+
+ENV PYTHONPATH=/opt
 
 # Prepare writable data directory for runtime mounts (ownership finalized at runtime)
 RUN mkdir -p /data

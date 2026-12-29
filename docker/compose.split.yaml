@@ -1,0 +1,79 @@
+# AniBridge v3 preview. Stop the AIO project before reusing its volumes.
+name: anibridge
+x-worker: &worker
+  image: ${ANIBRIDGE_WORKER_IMAGE:-ghcr.io/zzackllack/anibridge-catalog-worker-preview:${ANIBRIDGE_TAG:-v3}}
+  environment: &identity
+    PUID: ${PUID:-1000}
+    PGID: ${PGID:-1000}
+    TZ: ${TZ:-Europe/Berlin}
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: '3'}
+  cpus: 2
+  pids_limit: 96
+  mem_limit: 512m
+  memswap_limit: 512m
+x-service: &service
+  <<: *worker
+  init: true
+  user: "${PUID:-1000}:${PGID:-1000}"
+  entrypoint: [python, -m, household.launch]
+  depends_on:
+    initialize: {condition: service_completed_successfully}
+  restart: unless-stopped
+  stop_grace_period: 45s
+services:
+  initialize:
+    <<: *worker
+    user: root
+    network_mode: none
+    entrypoint: [python, -m, household.bootstrap]
+    command: [split]
+    volumes:
+      - config:/config
+      - api-state:/data
+      - worker-state:/state
+      - read-catalog:/read
+      - demand:/demand
+      - ${ANIBRIDGE_DOWNLOADS:-./downloads}:/downloads
+  collector:
+    <<: *service
+    command: [collector, split]
+    volumes: [config:/config:ro, worker-state:/state, read-catalog:/read, demand:/demand]
+    mem_limit: 2g
+    memswap_limit: 2g
+  metadata:
+    <<: *service
+    command: [metadata, split]
+    networks: [reader]
+    # The reader writes leases, but cannot mount the ledger or priority queue.
+    volumes: [config:/config:ro, read-catalog:/read]
+  api:
+    <<: *service
+    image: ${ANIBRIDGE_API_IMAGE:-ghcr.io/zzackllack/anibridge-api-preview:${ANIBRIDGE_TAG:-v3}}
+    command: [api, split]
+    networks: [default, reader]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - config:/config:ro
+      - api-state:/data
+      - demand:/demand
+      - ${ANIBRIDGE_DOWNLOADS:-./downloads}:/downloads
+    mem_limit: 1g
+    memswap_limit: 1g
+    healthcheck:
+      test: [CMD, python, -m, household.status, --health]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+networks:
+  reader:
+    internal: true
+volumes:
+  config:
+  api-state:
+  worker-state:
+  read-catalog:
+  demand:

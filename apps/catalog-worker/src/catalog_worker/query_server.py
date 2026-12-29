@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
 from .query_reader import execute
+from .read_catalog import provider_root
 
 
 class Admission:
@@ -233,6 +234,15 @@ def create_app(
             )
         except (OSError, sqlite3.Error, TimeoutError) as exc:
             diagnostic(exc)
+            if isinstance(exc, (FileNotFoundError, PermissionError)) and request:
+                # A read-only reader cannot create a lease before first publish.
+                pointer = provider_root(root, request.provider) / "current.json"
+                try:
+                    pointer.lstat()
+                except FileNotFoundError:
+                    return error(503, "catalog_pending")
+                except OSError:
+                    pass
             return error(503, "catalog_unavailable")
         finally:
             cancel.set()

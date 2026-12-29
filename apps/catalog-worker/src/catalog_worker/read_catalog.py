@@ -33,7 +33,10 @@ MAX_POINTER_BYTES = 65536
 @contextmanager
 def lease(root: Path, *, write: bool = False, deadline_s: float = 2) -> Iterator[None]:
     """Readers own bytes until SQL settles; a writer never unlinks leased data."""
-    with (root / "read.lock").open("a+b") as handle:
+    # Linux flock supports shared leases on a read-only descriptor. Readers
+    # never need write access to the publisher's volume once the lock exists.
+    path = root / "read.lock"
+    with path.open("a+b" if write or not path.exists() else "rb") as handle:
         end = time.monotonic() + deadline_s
         while True:
             try:

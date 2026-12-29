@@ -35,9 +35,11 @@ RUN echo /opt/sqlite > /etc/ld.so.conf.d/00-sqlite.conf && ldconfig \
     && python -c 'import sqlite3; assert sqlite3.sqlite_version_info >= (3, 51, 3)'
 ARG PILOT_COMMIT=unknown
 LABEL org.opencontainers.image.revision=$PILOT_COMMIT
-ENV PATH="/app/.venv/bin:${PATH}"
+ENV PATH="/app/.venv/bin:${PATH}" \
+    PYTHONPATH=/opt
 COPY --from=build /app/.venv /app/.venv
 COPY --from=build /app/catalog-core-wheel.sha256 /app/catalog-core-wheel.sha256
+COPY docker/household /opt/household
 RUN useradd --uid 1000 --create-home worker \
     && install -d -o worker -g worker /state /read
 USER worker
@@ -47,7 +49,7 @@ CMD ["--config", "/config/worker.json"]
 
 FROM runtime AS test
 COPY --from=test-dependencies /test-deps/lib/python3.14/site-packages /opt/test-deps
-ENV PYTHONPATH=/opt/test-deps
+ENV PYTHONPATH=/opt/test-deps:/opt
 
 # The default/published target always excludes the test overlay.
 FROM runtime AS final
