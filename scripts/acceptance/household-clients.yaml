@@ -1,0 +1,33 @@
+services:
+  api:
+    environment: {CHOWN_RECURSIVE: "false"}
+    ports: !reset []
+    volumes: !override
+      - config:/config:ro
+      - local-state:/data
+      - downloads:/downloads
+      - './:/pilot:ro'
+      - generated-media:/generated:ro
+  catalog:
+    ports: !reset []
+  tester:
+    image: anibridge-query-api:${PILOT_COMMIT}
+    user: '1000:1000'
+    entrypoint: [python]
+    networks: [private]
+    volumes:
+      - config:/config:ro
+      - local-state:/data
+      - downloads:/downloads
+      - library:/library:ro
+      - './:/pilot:ro'
+      - generated-media:/generated:ro
+      - prowlarr-state:/prowlarr-config:ro
+      - sonarr-state:/sonarr-config:ro
+      - ${TEST_AUTH_FILE}:/auth/qbit.json:ro
+  permissions:
+    image: anibridge-query-api:${PILOT_COMMIT}
+    user: root
+    network_mode: none
+    entrypoint: [sh, -ec, "touch /data/.test-volume; chown 1000:1000 /data /downloads; stat -c %u /data"]
+    volumes: [local-state:/data, downloads:/downloads]

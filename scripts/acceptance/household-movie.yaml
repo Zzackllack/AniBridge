@@ -1,0 +1,4 @@
+services:
+  tester:
+    volumes:
+      - radarr-state:/radarr-config:ro
