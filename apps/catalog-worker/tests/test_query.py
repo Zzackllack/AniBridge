@@ -1031,3 +1031,24 @@ def test_maximum_row_page_still_obeys_independent_response_byte_cap(
         assert app.state.completed == 0
 
     asyncio.run(run())
+
+
+def test_reader_distinguishes_empty_from_corrupt_publication(tmp_path):
+    app = create_app(tmp_path, TOKEN, now=NOW)
+
+    async def run():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as http:
+            req = Request(operation="recent", params={"t": "search"}, limit=1)
+            for reason in ("catalog_pending", "catalog_unavailable"):
+                response = await http.post(
+                    "/catalog/v1/query",
+                    json=req.model_dump(),
+                    headers={"Authorization": "Bearer " + TOKEN},
+                )
+                assert response.status_code == 503
+                assert response.json() == {"error": reason}
+                (tmp_path / "current.json").write_text("broken")
+
+    asyncio.run(run())

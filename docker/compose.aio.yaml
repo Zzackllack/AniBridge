@@ -1,0 +1,34 @@
+# AniBridge v3 preview. Set ANIBRIDGE_AIO_IMAGE to a tested digest for upgrades.
+name: anibridge
+services:
+  anibridge:
+    image: ${ANIBRIDGE_AIO_IMAGE:-ghcr.io/zzackllack/anibridge-aio-preview:${ANIBRIDGE_TAG:-v3}}
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Europe/Berlin}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - config:/config
+      - api-state:/data
+      - worker-state:/state
+      - read-catalog:/read
+      - demand:/demand
+      - ${ANIBRIDGE_DOWNLOADS:-./downloads}:/downloads
+    cpus: 2
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 192
+    stop_grace_period: 90s
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+volumes:
+  config:
+  api-state:
+  worker-state:
+  read-catalog:
+  demand:
