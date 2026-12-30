@@ -17,6 +17,7 @@ from catalog_worker.policy import (
     LIGHTWEIGHT,
     policy_for,
 )
+from catalog_worker.signals import Signals
 from catalog_worker.state import State
 from catalog_worker.transport import Fetch
 
@@ -589,5 +590,31 @@ def test_recently_requested_title_gets_one_extra_due_page(tmp_path):
         assert collector.prepare(signal_allowed=False).path == season
         assert not state.recent_titles
         assert collector.prepare(signal_allowed=False).path == other
+    finally:
+        state.close()
+
+
+def test_recent_title_follow_up_skips_unsupported_megakino_paths(tmp_path):
+    state = State(tmp_path / "megakino.sqlite", "megakino")
+    try:
+        supported = "/films/1-example.html"
+        unsupported = "/serien/unsupported"
+        title_id = state.discover(Link(supported, "Example"), NOW)
+        with state.db:
+            state.db.execute(
+                "UPDATE work SET path=? WHERE path=?", (unsupported, supported)
+            )
+        state.recent_titles[title_id] = NOW + 300
+        assert (
+            Signals(state).claim(
+                NOW,
+                2,
+                120,
+                604800,
+                1200,
+                policy=BALANCED,
+            )
+            is None
+        )
     finally:
         state.close()

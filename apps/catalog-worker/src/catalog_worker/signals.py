@@ -278,9 +278,9 @@ class Signals:
                 if recent.pop(tid) <= now:
                     continue
                 row = self.db.execute(
-                    """SELECT w.* FROM work w
+                    f"""SELECT w.* FROM work w
                        WHERE w.title_id=? AND w.checked_at IS NULL AND w.due<=?
-                       AND w.lease_until<=? AND w.failures=0
+                       AND w.lease_until<=? AND w.failures=0{supported}
                        AND NOT EXISTS (SELECT 1 FROM signal_pending p WHERE p.path=w.path)
                        AND NOT EXISTS (SELECT 1 FROM omissions o WHERE o.kind='title'
                                        AND o.id=w.title_id AND o.tombstoned=1)
