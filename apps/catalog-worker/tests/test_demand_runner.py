@@ -297,6 +297,8 @@ def test_restart_after_publication_before_first_journal_read(tmp_path):
         asyncio.run(runner.step())
         assert demand.status(tmp_path, key, now + 5) == "pending"
         assert not demand_channel.hint(tmp_path, SITE)
+        assert runner.progress[key].resume_at > now
+        runner.progress[key].resume_at = 0
         with state.db:
             state.db.execute("UPDATE publication_meta SET receipt=?", (new_receipt,))
         asyncio.run(runner.step())
@@ -360,5 +362,29 @@ def test_title_batch_skips_duplicate_requests_and_reader_must_open(tmp_path):
 
     try:
         asyncio.run(scenario())
+    finally:
+        state.close()
+
+
+def test_resolved_demand_honors_full_canonical_cooldown(tmp_path):
+    from catalog_worker.canonical import ORIGIN
+
+    config, state, key = prepare(tmp_path)
+    now = int(time.time())
+    try:
+        enricher = Enricher({"tv": "skyhook", "movie": "radarr"}, clock=lambda: now)
+        enricher.cooldowns.pause(ORIGIN, 3600, now)
+        runner = DemandRunner(
+            tmp_path,
+            Collector(config, state, fetcher=object()),
+            enricher,
+            asyncio.Event(),
+        )
+        with state.db:
+            state.db.execute("UPDATE work SET checked_at=?,due=?", (now, now + 14400))
+        asyncio.run(runner.step())
+        assert runner.progress[key].resume_at >= now + 3600
+        (diagnostic,) = demand.diagnostics(tmp_path, now)
+        assert diagnostic.phase == "cooldown" and diagnostic.retry_at >= now + 3600
     finally:
         state.close()

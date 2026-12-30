@@ -40,26 +40,19 @@ def _provider_searchable(search: Search, options: dict) -> bool:
     return True
 
 
-async def _interactive_results(requests: list) -> list:
-    """Give siblings a short merge window once a specific search has a hit.
+async def _interactive_results(requests: list, deadline: float) -> list:
+    """Let every provider finish within the existing request budget.
 
-    A slow empty or unavailable provider must not consume the outer deadline
-    and discard an already verified result. RSS and paginated reads still
-    need the entire window for their ordering and total.
+    Reserve the last 100 ms for cancellation and merging, otherwise the
+    outer timeout can discard healthy results along with a stalled sibling.
+    A cached or stale hit must not truncate another provider's search.
     """
     tasks = [asyncio.create_task(request) for request in requests]
     pending = set(tasks)
     try:
-        while pending:
-            done, pending = await asyncio.wait(
-                pending, return_when=asyncio.FIRST_COMPLETED
-            )
-            if pending and any(
-                not task.cancelled() and task.exception() is None and task.result()[0]
-                for task in done
-            ):
-                _, pending = await asyncio.wait(pending, timeout=0.2)
-                break
+        _, pending = await asyncio.wait(
+            tasks, timeout=max(0, deadline - time.monotonic() - 0.1)
+        )
     finally:
         for task in pending:
             task.cancel()
@@ -108,6 +101,8 @@ class ProviderSearch:
         parsed: query.Query,
         params: dict[str, str],
         options: dict,
+        *,
+        deadline: float | None = None,
     ) -> tuple[list[dict], int, dict[str, str]]:
         if len(searches) == 1:
             # With no merge, the worker can seek directly to recent offsets.
@@ -125,8 +120,8 @@ class ProviderSearch:
         requests = [
             search.search(params, _window=window, **options) for search in searches
         ]
-        if getattr(self, "demand_dir", None) is not None and _demand_candidate(parsed):
-            results = await _interactive_results(requests)
+        if deadline is not None and requests:
+            results = await _interactive_results(requests, deadline)
         else:
             results = await asyncio.gather(*requests, return_exceptions=True)
         stale_age = None
@@ -182,7 +177,9 @@ class ProviderSearch:
         deadline = started + query_demand.TOTAL_BUDGET_S
         try:
             async with asyncio.timeout(max(0, deadline - time.monotonic())):
-                initial = await self._aggregate(searches, parsed, params, options)
+                initial = await self._aggregate(
+                    searches, parsed, params, options, deadline=deadline
+                )
         except Unavailable as exc:
             # An empty installation has no read pointer yet. Never turn
             # throttling, bad credentials or a busy reader into a crawl.
@@ -215,7 +212,7 @@ class ProviderSearch:
                             self.client.invalidate(provider)
                         try:
                             result = await self._aggregate(
-                                searches, parsed, params, options
+                                searches, parsed, params, options, deadline=deadline
                             )
                         except Unavailable:
                             continue

@@ -137,6 +137,8 @@ def report(aio: bool) -> None:
             if not ledger["listing_checked_at"]:
                 print("  Initial listing incomplete. Missing titles may still appear.")
             queue = ledger["progress"]["canonical_queue"]
+            if config.get("indexing_profile") == "lightweight":
+                print(f"  {queue['never_checked']} titles awaiting a mapping request")
             print(
                 f"  {queue['due_now']} mapping checks due, {mapping['ambiguous_ids']} ambiguous IDs, {ledger['failed_pages']} failed pages"
             )

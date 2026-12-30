@@ -603,3 +603,22 @@ def test_slow_sibling_cannot_erase_a_hit_on_reread(tmp_path, monkeypatch):
     assert rows == [row()] and total == 1
     assert headers["X-AniBridge-Catalog-Unavailable"] == "s.to"
     assert cancelled.is_set() and search.waiters == search.active == 0
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_fast_hit_preserves_a_healthy_slower_sibling(tmp_path, stale):
+    async def slower():
+        await asyncio.sleep(0.35)
+        return [row("s.to", "r2")], 1, {}
+
+    headers = {"X-AniBridge-Catalog-Stale": "true"} if stale else {}
+    search, _ = make_search(
+        tmp_path,
+        ProviderStub("aniworld.to", ([row()], 1, headers)),
+        ProviderStub("s.to", slower),
+    )
+    rows, total, merged = asyncio.run(
+        search.search({"t": "tvsearch", "tvdbid": "123"}, now=NOW)
+    )
+    assert rows == [row(), row("s.to", "r2")] and total == 2
+    assert "X-AniBridge-Catalog-Unavailable" not in merged

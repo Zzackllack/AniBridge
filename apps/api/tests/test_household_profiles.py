@@ -219,6 +219,7 @@ def test_manual_worker_edits_are_never_overwritten(household, interrupted):
         dict(worker, source_id="household-edited"),
         dict(worker, limits=dict(worker["limits"], publish_interval_s=400)),
         dict(worker, indexing_profile="turbo"),
+        dict(worker, indexing_profile="complete"),
     ):
         write_json(config / "worker.json", edit)
         before = (config / "worker.json").read_bytes()

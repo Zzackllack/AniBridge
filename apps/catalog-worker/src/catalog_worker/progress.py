@@ -3,7 +3,7 @@
 from .work_failures import summary as failure_summary
 
 
-def canonical_queue(db, now: int) -> dict:
+def canonical_queue(db, now: int, *, on_demand: bool = False) -> dict:
     """Expose retry starvation separately from provider page failures.
 
     These are persisted deadlines; admission and matcher invalidation can affect
@@ -20,9 +20,15 @@ def canonical_queue(db, now: int) -> dict:
         "FROM mapping_input m",
         (now, now, now, now, now),
     ).fetchone()
+    parked = 0
+    if on_demand:
+        parked = db.execute(
+            "SELECT count(*) FROM mapping_input WHERE checked_at IS NULL AND next_due<=?",
+            (now,),
+        ).fetchone()[0]
     return {
         "never_checked": first,
-        "due_now": due,
+        "due_now": due - parked,
         "failed_due_now": failed,
         "cached_failed_due_now": cached,
         "oldest_due_age_s": now - oldest if oldest is not None else None,
@@ -32,7 +38,7 @@ def canonical_queue(db, now: int) -> dict:
     }
 
 
-def measure(db, meta: dict, now: int) -> dict:
+def measure(db, meta: dict, now: int, *, on_demand: bool = False) -> dict:
     by_kind = {
         row[0]: {"discovered": row[1], "checked": row[2], "failed": row[3]}
         for row in db.execute(
@@ -95,7 +101,7 @@ def measure(db, meta: dict, now: int) -> dict:
             "next_pending_due": next_due,
             "failed_due_now": retry_due,
         },
-        "canonical_queue": canonical_queue(db, now),
+        "canonical_queue": canonical_queue(db, now, on_demand=on_demand),
         "page_failures": failure_summary(db, now) if "work_failure" in tables else None,
         "first_pass_complete": first_pass,
         "detail_evidence_complete": first_pass and unknown == 0 and unavailable == 0,

@@ -31,6 +31,7 @@ class Progress:
     resume_at: int = 0
     generation: int | None = None
     publishing: bool = False
+    publication_failures: int = 0
     reported: tuple[str, int] | None = None
 
 
@@ -78,7 +79,7 @@ class DemandRunner:
             and response.snapshot_digest == pointer["artifact"]["sqlite_sha256"]
         )
 
-    async def finish(self, job: demand.Job, published: bool) -> None:
+    async def finish(self, job: demand.Job, published: bool) -> bool:
         if published:
             # Publication acknowledges a generation only after committing its pointer.
             root = provider_root(self.collector.config.output_dir, job.provider)
@@ -91,9 +92,9 @@ class DemandRunner:
             if stored != receipt(self.collector.config, pointer):
                 # The next step will recheck the job after the publisher has
                 # acknowledged its pointer. Until then leave the job pending.
-                return
+                return False
             if not await asyncio.to_thread(self.readable, job, pointer):
-                return
+                return False
             if pointer["revision"] != demand_channel.hint(self.directory, job.provider):
                 await asyncio.to_thread(
                     demand_channel.announce,
@@ -108,15 +109,24 @@ class DemandRunner:
             int(time.time()),
             published=published,
         )
+        return True
 
     async def acknowledge(self, job: demand.Job, progress: Progress, now: int) -> None:
         # Keep a damaged artifact from blocking unrelated jobs on this site.
         # Retry the read without fetching pages or advancing the canonical clock.
         try:
-            await self.finish(job, True)
+            if await self.finish(job, True):
+                return
+            phase = (
+                "publication"
+                if not progress.publication_failures
+                else "publication_failed"
+            )
         except (OSError, sqlite3.Error, ValueError, TimeoutError):
-            progress.resume_at = now + 2
-            await self.report(job, "publication_failed", progress.resume_at)
+            phase = "publication_failed"
+        progress.resume_at = now + 2 ** min(4, progress.publication_failures)
+        progress.publication_failures += 1
+        await self.report(job, phase, progress.resume_at)
 
     async def step(self) -> bool:
         state = self.state
@@ -268,7 +278,7 @@ class DemandRunner:
             "admission_deferred",
             "source_cooldown",
         }:
-            raise AdmissionDeferred(2)
+            raise AdmissionDeferred(self.enricher.retry_after or 2)
         # Enrichment may have identified a different native season or episode.
         # Re-evaluate the exact path under the original per-job slice.
         if (

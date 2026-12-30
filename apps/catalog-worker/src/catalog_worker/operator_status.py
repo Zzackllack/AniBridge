@@ -82,7 +82,9 @@ def report(config: Config) -> dict:
                 config.provider_limits(provider)["provider_requests_per_hour"]
                 // policy_for(config.indexing_profile).reconciliation_divisor,
             )
-            progress = measure(db, meta, now)
+            progress = measure(
+                db, meta, now, on_demand=config.indexing_profile == "lightweight"
+            )
             result["providers"][provider] = {
                 **meta,
                 "state_semantics": "last retained worker fault; blocked_until controls provider cooldown",
