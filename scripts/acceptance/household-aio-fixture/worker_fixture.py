@@ -484,4 +484,4 @@ def install() -> None:
     Collector.__init__ = collector_init
     Enricher.__init__ = enricher_init
     Collector._household_aio_fixture_installed = True
-    print("HOUSEHOLD_AIO_FIXTURE_INSTALLED", flush=True)
+    print("HOUSEHOLD_AIO_FIXTURE_INSTALLED", file=sys.stderr, flush=True)

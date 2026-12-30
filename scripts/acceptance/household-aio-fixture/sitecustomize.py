@@ -24,8 +24,10 @@ def _worker_command() -> bool:
         )
     except OSError:
         return False
-    return "--serve" not in command and (
-        "catalog_worker.cli" in command or "anibridge-catalog-worker" in command
+    return (
+        "--serve" not in command
+        and "--status" not in command
+        and ("catalog_worker.cli" in command or "anibridge-catalog-worker" in command)
     )
 
 

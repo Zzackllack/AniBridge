@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import xml.etree.ElementTree as ET
 
@@ -41,6 +42,28 @@ def fixture_events() -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def _normalize_provider_path(provider: str, path: str) -> str:
+    if provider == "aniworld.to" and path.startswith("/anime/"):
+        if not path.startswith("/anime/stream/"):
+            return "/anime/stream/" + path.removeprefix("/anime/")
+    return path
+
+
+def _provider_path_matches(provider: str, event_path: str, target_path: str) -> bool:
+    event_path = _normalize_provider_path(provider, event_path).rstrip("/")
+    target_path = _normalize_provider_path(provider, target_path).rstrip("/")
+    return event_path == target_path or event_path.startswith(target_path + "/")
+
+
+def _canonical_matches(event: dict, ids: set[str]) -> bool:
+    query = event.get("query") or {}
+    text = " ".join(
+        [str(event.get("path", "")), *(str(value) for value in query.values())]
+    )
+    tokens = {token.casefold() for token in re.findall(r"[A-Za-z0-9]+", text)}
+    return bool({identifier.casefold() for identifier in ids} & tokens)
+
+
 def target_events(provider: str, path: str, gate: str) -> list[dict]:
     # Check the actual paths independently of the fixture's gate tagging.
     ids = {
@@ -53,9 +76,13 @@ def target_events(provider: str, path: str, gate: str) -> list[dict]:
     for event in fixture_events():
         if not event["served"]:
             continue
-        if (event["provider"] == provider and event["path"].startswith(path)) or (
-            event["kind"] == "canonical" and ids.intersection(event["path"].split("/"))
-        ):
+        if event.get("kind") == "canonical":
+            matched = _canonical_matches(event, ids)
+        else:
+            matched = event.get("provider") == provider and _provider_path_matches(
+                provider, str(event.get("path", "")), path
+            )
+        if matched:
             assert event.get("gate") == gate, "target served without its gate"
         if event.get("gate") == gate:
             events.append(event)

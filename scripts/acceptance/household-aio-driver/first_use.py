@@ -46,12 +46,18 @@ def first_use_main(result: dict) -> None:
             api_key=secrets["indexer_key"],
             categories=[5070, 5000],
         )
-        result["empty_registration_probe"] = {
+        empty_probes = {
             "prowlarr": indexer_test(
                 prowlarr, empty_prowlarr_body, allow_empty_error=True
             ),
             "sonarr": indexer_test(sonarr, empty_sonarr_body, allow_empty_error=True),
         }
+        for client_name, probe in empty_probes.items():
+            if probe["status"] != 400 or not probe.get("errors"):
+                raise AssertionError(
+                    f"{client_name} did not reject an empty feed with HTTP 400: {probe}"
+                )
+        result["empty_registration_probe"] = empty_probes
         assert_cold(
             "aniworld.to", "/anime/stream/generated-client-fixture", "allow-tv-main"
         )

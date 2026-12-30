@@ -63,7 +63,9 @@ def main() -> None:
             failed["target_state"] = {
                 "aniworld.to": target_state(
                     "aniworld.to", "/anime/stream/generated-client-fixture"
-                ),
+                )
+                if (STATE / "aniworld.to.sqlite").is_file()
+                else None,
                 "filmo.to": target_state("filmo.to", "/movies/generated-client-fixture")
                 if (STATE / "filmo.to.sqlite").is_file()
                 else None,
