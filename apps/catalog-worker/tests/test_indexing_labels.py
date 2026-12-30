@@ -90,13 +90,48 @@ def _seed_provider_episode(state, tid, base, season, number, name):
     )
 
 
+def _seed_canonical_aliases(state, tid, tvdb, entry):
+    by_native = {}
+    for season_key, episodes in entry.get("seasons", {}).items():
+        for details in episodes.values():
+            alias = details.get("canonical_alias")
+            if alias:
+                by_native.setdefault(int(season_key), set()).add(int(alias["season"]))
+    with state.db:
+        for native, seasons in sorted(by_native.items()):
+            if len(seasons) != 1:
+                continue
+            state.db.execute(
+                "INSERT OR REPLACE INTO season_correspondence VALUES(?,?,?,?,?,?)",
+                (tid, "tvdb", tvdb, native, next(iter(seasons)), "reviewed"),
+            )
+
+
+def _seed_unavailable_season(state, tid, base, season):
+    path = f"{base}/staffel-{season}"
+    with state.db:
+        state.db.execute(
+            "INSERT OR IGNORE INTO work(path,title_id,kind,due) VALUES(?,?,'season',?)",
+            (path, tid, NOW),
+        )
+    work = dict(state.db.execute("SELECT * FROM work WHERE path=?", (path,)).fetchone())
+    state.detail(work, Page((), (), 0, None, availability="unavailable"), NOW)
+    assert (
+        state.db.execute(
+            "SELECT detail_status FROM title WHERE title_id=?", (tid,)
+        ).fetchone()[0]
+        == "partial"
+    )
+
+
 def _episode_target(case, entry, tmp_path):
     """Run provider episode evidence through production canonical correspondence."""
     state = State(tmp_path / "state.sqlite", "aniworld.to")
     try:
         base = "/anime/stream/" + case["id"].lower().replace("_", "-")
         tid = state.discover(Link(base, entry["title"]), NOW)
-        tvdb = str(case["request"]["tvdb_id"])
+        request = case["request"]
+        tvdb = str(request["tvdb_id"])
         with state.db:
             state.db.execute(
                 "UPDATE title SET year=? WHERE title_id=?", (entry.get("year"), tid)
@@ -114,6 +149,9 @@ def _episode_target(case, entry, tmp_path):
                     NOW,
                 ),
             )
+        _seed_canonical_aliases(state, tid, tvdb, entry)
+        if entry.get("evidence_status") == "season_unavailable":
+            _seed_unavailable_season(state, tid, base, request["season"])
         for season_key, episodes in sorted(entry.get("seasons", {}).items()):
             for number_key, details in sorted(episodes.items()):
                 _seed_provider_episode(
@@ -124,7 +162,6 @@ def _episode_target(case, entry, tmp_path):
                     int(number_key),
                     details["title"],
                 )
-        request = case["request"]
         canonical = CanonicalEpisode(
             request["season"], request["episode"], request["episode_title"]
         )
