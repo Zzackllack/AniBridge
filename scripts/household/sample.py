@@ -19,7 +19,7 @@ def publishing() -> bool:
 def main() -> None:
     group = Path("/sys/fs/cgroup")
     start = time.monotonic()
-    while time.monotonic() - start < 150:
+    while time.monotonic() - start < 300:
         total = int((group / "memory.current").read_text())
         stats = dict(
             line.split() for line in (group / "memory.stat").read_text().splitlines()
