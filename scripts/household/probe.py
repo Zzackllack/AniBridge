@@ -237,11 +237,34 @@ def validate_items(case_name: str, items: list[ET.Element], params: dict) -> dic
                 raise AssertionError(f"{case_name}: unexpected audio languages")
             if metadata["host"] != "VOE" or metadata["quality"]["resolution"] != 720:
                 raise AssertionError(f"{case_name}: unexpected offer metadata")
-        results[infohash] = item.findtext("guid")
+        guid = item.findtext("guid")
+        if not guid or not guid.strip():
+            raise AssertionError(f"{case_name}: item is missing a nonempty GUID")
+        results[infohash] = guid
     signature = hashlib.sha256(
         json.dumps(sorted(results.items()), separators=(",", ":")).encode()
     ).hexdigest()
     return {"signature": signature}
+
+
+def _failed_request(
+    case_name: str, started: float, ended: float, error: Exception
+) -> dict:
+    return {
+        "case": case_name,
+        "started": started,
+        "ended": ended,
+        "seconds": ended - started,
+        "status": None,
+        "items": 0,
+        "expected_total": CASES[case_name]["expected_total"],
+        "correct": False,
+        "complete": False,
+        "signature": None,
+        "providers": [],
+        "languages": [],
+        "error": f"{type(error).__name__}: {error}",
+    }
 
 
 def single_request(case_name: str, *, announce: bool = False) -> dict:
@@ -251,14 +274,17 @@ def single_request(case_name: str, *, announce: bool = False) -> dict:
     if api_key:
         params["apikey"] = api_key
     started = time.time()
-    if announce:
-        _print_line(f"PROBE_REQUEST {case_name} {started:.6f}")
     client = HTTPConnection("127.0.0.1", 8000, timeout=25)
     try:
         client.request("GET", "/torznab/api?" + urlencode(params))
+        if announce:
+            # Emit only after the request has been written to the connection.
+            _print_line(f"PROBE_REQUEST {case_name} {started:.6f}")
         response = client.getresponse()
         status = response.status
         body = response.read()
+    except (HTTPException, OSError) as exc:
+        return _failed_request(case_name, started, time.time(), exc)
     finally:
         client.close()
     ended = time.time()
@@ -310,18 +336,12 @@ def _concurrent(cases: list[str]) -> dict:
     results = {}
 
     def run(case_name: str) -> None:
+        started = time.time()
         try:
             barrier.wait(timeout=10)
             results[case_name] = single_request(case_name, announce=True)
         except Exception as exc:
-            results[case_name] = {
-                "case": case_name,
-                "status": None,
-                "items": 0,
-                "correct": False,
-                "complete": False,
-                "error": f"{type(exc).__name__}: {exc}",
-            }
+            results[case_name] = _failed_request(case_name, started, time.time(), exc)
 
     threads = [
         threading.Thread(target=run, args=(name,), daemon=True) for name in cases

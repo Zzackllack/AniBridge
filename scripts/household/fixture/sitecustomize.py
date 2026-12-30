@@ -273,25 +273,28 @@ def provider_fetcher(provider: str):
         await options["before_request"]()
         started = time.time()
         query = options.get("query") or {}
-        tag = _gate_tag(provider, path)
-        if tag:
-            await _hold(tag, provider)
-        latency = _env_ms("HOUSEHOLD_FIXTURE_PROVIDER_LATENCY_MS")
-        if tag == "listing":
-            latency += _env_ms("HOUSEHOLD_FIXTURE_LISTING_LATENCY_MS")
-        if latency:
-            await asyncio.sleep(latency)
-        _event("provider", provider, path, query, started)
-        body = {
-            "aniworld.to": aniworld_page,
-            "s.to": sto_page,
-            "filmo.to": filmo_page,
-        }[provider](path)
-        if body is None:
-            raise ValueError(
-                f"undeclared household fixture provider path: {provider} {path}"
-            )
-        return Fetch("ok", body)
+        try:
+            tag = _gate_tag(provider, path)
+            if tag:
+                await _hold(tag, provider)
+            latency = _env_ms("HOUSEHOLD_FIXTURE_PROVIDER_LATENCY_MS")
+            if tag == "listing":
+                latency += _env_ms("HOUSEHOLD_FIXTURE_LISTING_LATENCY_MS")
+            if latency:
+                await asyncio.sleep(latency)
+            body = {
+                "aniworld.to": aniworld_page,
+                "s.to": sto_page,
+                "filmo.to": filmo_page,
+            }[provider](path)
+            if body is None:
+                raise ValueError(
+                    f"undeclared household fixture provider path: {provider} {path}"
+                )
+            return Fetch("ok", body)
+        finally:
+            # Every admitted request emits once, including cancellation or failure.
+            _event("provider", provider, path, query, started)
 
     return fetch
 
@@ -333,83 +336,99 @@ def canonical_fetcher():
         started = time.time()
         query = options.get("query") or {}
         host = origin.split("://", 1)[-1]
-        if host == "skyhook.sonarr.tv":
-            if path == "/v2/tvdb/search":
-                term = str(query.get("term", "")).strip().casefold()
-                matches = []
-                for slug in SHOW_ORDER:
-                    if slug not in SHOWS:
-                        continue
-                    show = SHOWS[slug]
-                    names = {show["title"].casefold(), slug}
-                    if (
-                        term in names
-                        or term == "imdb:" + show["imdb"].casefold()
-                        or term == "tmdb:" + str(show["tmdb"])
-                    ):
-                        matches.append(_tv_row(show))
-                payload = matches
-            elif path.startswith("/v2/tvdb/shows/") and path.endswith("/official"):
-                parts = path.split("/")
-                if len(parts) >= 7 and parts[2] == "tvdb" and parts[3] == "shows":
-                    language, external = parts[4], parts[5]
+        provider_name = (
+            "skyhook"
+            if host == "skyhook.sonarr.tv"
+            else "radarr"
+            if host == "api.radarr.video"
+            else host
+        )
+        try:
+            if host == "skyhook.sonarr.tv":
+                if path == "/v2/tvdb/search":
+                    term = str(query.get("term", "")).strip().casefold()
+                    matches = []
+                    for slug in SHOW_ORDER:
+                        if slug not in SHOWS:
+                            continue
+                        show = SHOWS[slug]
+                        names = {show["title"].casefold(), slug}
+                        if (
+                            term in names
+                            or term == "imdb:" + show["imdb"].casefold()
+                            or term == "tmdb:" + str(show["tmdb"])
+                        ):
+                            matches.append(_tv_row(show))
+                    payload = matches
+                elif path.startswith("/v2/tvdb/shows/") and path.endswith("/official"):
+                    parts = path.split("/")
+                    if len(parts) >= 7 and parts[2] == "tvdb" and parts[3] == "shows":
+                        language, external = parts[4], parts[5]
+                        found = SHOWS_BY_TVDB.get(external)
+                        if not found or language not in ("eng", "deu"):
+                            raise ValueError(
+                                f"undeclared household fixture Skyhook path: {path}"
+                            )
+                        _, show = found
+                        row = _tv_row(show)
+                        payload = {
+                            **row,
+                            "originalTitle": show["title"],
+                            "metadataSource": "tvdb",
+                            "language": language,
+                            "episodes": [
+                                {
+                                    **_episode(show, language),
+                                    "metadataId": show["episode_id"],
+                                    "metadataShowId": show["tvdb"],
+                                }
+                            ],
+                        }
+                    else:
+                        raise ValueError(
+                            f"undeclared household fixture Skyhook path: {path}"
+                        )
+                elif path.startswith("/v1/tvdb/shows/en/"):
+                    external = path.rsplit("/", 1)[1]
                     found = SHOWS_BY_TVDB.get(external)
-                    if not found or language not in ("eng", "deu"):
+                    if not found:
                         raise ValueError(
                             f"undeclared household fixture Skyhook path: {path}"
                         )
                     _, show = found
-                    row = _tv_row(show)
                     payload = {
-                        **row,
+                        **_tv_row(show),
                         "originalTitle": show["title"],
-                        "metadataSource": "tvdb",
-                        "language": language,
-                        "episodes": [
-                            {
-                                **_episode(show, language),
-                                "metadataId": show["episode_id"],
-                                "metadataShowId": show["tvdb"],
-                            }
-                        ],
+                        "episodes": [_episode(show, "eng")],
                     }
                 else:
                     raise ValueError(
                         f"undeclared household fixture Skyhook path: {path}"
                     )
-            elif path.startswith("/v1/tvdb/shows/en/"):
-                external = path.rsplit("/", 1)[1]
-                found = SHOWS_BY_TVDB.get(external)
-                if not found:
-                    raise ValueError(
-                        f"undeclared household fixture Skyhook path: {path}"
+                if _env_ms("HOUSEHOLD_FIXTURE_CANONICAL_LATENCY_MS"):
+                    await asyncio.sleep(
+                        _env_ms("HOUSEHOLD_FIXTURE_CANONICAL_LATENCY_MS")
                     )
-                _, show = found
-                payload = {
-                    **_tv_row(show),
-                    "originalTitle": show["title"],
-                    "episodes": [_episode(show, "eng")],
-                }
-            else:
-                raise ValueError(f"undeclared household fixture Skyhook path: {path}")
-            if _env_ms("HOUSEHOLD_FIXTURE_CANONICAL_LATENCY_MS"):
-                await asyncio.sleep(_env_ms("HOUSEHOLD_FIXTURE_CANONICAL_LATENCY_MS"))
-            _event("canonical", "skyhook", path, query, started)
-            return Fetch("ok", json.dumps(payload).encode())
-        if host == "api.radarr.video":
-            if path == f"/v1/movie/{MOVIE_TMDB}":
-                payload = movie
-            elif path == f"/v1/movie/imdb/{MOVIE_IMDB}":
-                payload = [movie]
-            elif path == "/v1/search":
-                payload = [movie]
-            else:
-                raise ValueError(f"undeclared household fixture Radarr path: {path}")
-            if _env_ms("HOUSEHOLD_FIXTURE_CANONICAL_LATENCY_MS"):
-                await asyncio.sleep(_env_ms("HOUSEHOLD_FIXTURE_CANONICAL_LATENCY_MS"))
-            _event("canonical", "radarr", path, query, started)
-            return Fetch("ok", json.dumps(payload).encode())
-        raise ValueError(f"undeclared household fixture canonical origin: {origin}")
+                return Fetch("ok", json.dumps(payload).encode())
+            if host == "api.radarr.video":
+                if path == f"/v1/movie/{MOVIE_TMDB}":
+                    payload = movie
+                elif path == f"/v1/movie/imdb/{MOVIE_IMDB}":
+                    payload = [movie]
+                elif path == "/v1/search":
+                    payload = [movie]
+                else:
+                    raise ValueError(
+                        f"undeclared household fixture Radarr path: {path}"
+                    )
+                if _env_ms("HOUSEHOLD_FIXTURE_CANONICAL_LATENCY_MS"):
+                    await asyncio.sleep(
+                        _env_ms("HOUSEHOLD_FIXTURE_CANONICAL_LATENCY_MS")
+                    )
+                return Fetch("ok", json.dumps(payload).encode())
+            raise ValueError(f"undeclared household fixture canonical origin: {origin}")
+        finally:
+            _event("canonical", provider_name, path, query, started)
 
     return fetch
 

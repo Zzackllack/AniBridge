@@ -309,6 +309,37 @@ def write_release(control: Path, tag: str) -> float:
     return time.time()
 
 
+GATE_MARKERS = {
+    "listing": (
+        "seen-listing-aniworld.to",
+        "seen-listing-s.to",
+        "seen-listing-filmo.to",
+    ),
+    "title-known": (
+        "seen-title-known-aniworld.to",
+        "seen-title-known-s.to",
+    ),
+    "offers-mapped": (
+        "seen-offers-mapped-aniworld.to",
+        "seen-offers-mapped-s.to",
+    ),
+}
+
+
+def wait_for_markers(
+    control: Path, markers: tuple[str, ...], *, timeout: float = 30.0
+) -> None:
+    deadline = time.monotonic() + timeout
+    pending = [name for name in markers if not (control / name).exists()]
+    while pending:
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"fixture gates not reached before timeout: {sorted(pending)}"
+            )
+        time.sleep(0.05)
+        pending = [name for name in pending if not (control / name).exists()]
+
+
 def exercise_extended(
     mode: str,
     env: dict,
@@ -370,6 +401,7 @@ def exercise_extended(
                     return attempts[-1]
                 deadline = time.time() + settle_timeout
                 while time.time() < deadline:
+                    retry_started = time.time()
                     try:
                         result = run_probe(
                             env,
@@ -378,8 +410,12 @@ def exercise_extended(
                             timeout=30,
                         )
                     except subprocess.CalledProcessError:
+                        retry_ended = time.time()
                         result = {
                             "case": case,
+                            "started": retry_started,
+                            "ended": retry_ended,
+                            "seconds": retry_ended - retry_started,
                             "status": None,
                             "items": 0,
                             "correct": False,
@@ -399,7 +435,7 @@ def exercise_extended(
                 ["--mode", "concurrent", "--cases", "tv_example,movie"],
             )
             initial_probe.wait_for_prefix_count("PROBE_REQUEST ", 2, timeout=15)
-            time.sleep(0.3)
+            wait_for_markers(control, GATE_MARKERS["listing"])
             gates["listing"] = True
             timeline["listing_released_at"] = write_release(control, "listing")
             initial = initial_probe.finish(timeout=40)
@@ -427,7 +463,7 @@ def exercise_extended(
                 env, api, ["--mode", "request", "--case", "tv_known"]
             )
             known_probe.wait_for_prefix_count("PROBE_REQUEST ", 1, timeout=10)
-            time.sleep(0.3)
+            wait_for_markers(control, GATE_MARKERS["title-known"])
             gates["title-known"] = True
             timeline["known_title_released_at"] = write_release(control, "title-known")
             known_result = known_probe.finish(timeout=35)
@@ -469,6 +505,7 @@ def exercise_extended(
             mapped_result = mapped_probe.finish(timeout=35)
             record("tv_mapped", "cold_initial", mapped_result)
             timeline["tv_mapped_initial_finished_at"] = time.time()
+            wait_for_markers(control, GATE_MARKERS["offers-mapped"])
             gates["offers-mapped"] = True
             timeline["mapped_offers_released_at"] = write_release(
                 control, "offers-mapped"
@@ -505,11 +542,16 @@ def exercise_extended(
                 record(case, "warm", result)
             logs_after = compose(env, "logs", "--no-color")
             events_after = parse_fixture_events(logs_after)
-            warm_new_events = [
-                event
-                for event in events_after
-                if (event.get("started") or event.get("at") or 0) >= warm_start - 0.05
-            ]
+            warm_new_events = []
+            for event in events_after:
+                started_at = event.get("started")
+                if not isinstance(started_at, (int, float)):
+                    started_at = event.get("at")
+                if (
+                    isinstance(started_at, (int, float))
+                    and warm_start <= started_at <= warm_end
+                ):
+                    warm_new_events.append(event)
 
             demand = run_probe(env, api, ["--mode", "demand"], timeout=20)
             snapshot = run_observe(env, collector, ["snapshot"], timeout=30)
@@ -755,6 +797,8 @@ def main() -> None:
         args.logs_output.write_text(logs)
     print(data)
     if scenario == "extended":
+        if result["extended"]["warm"]["new_upstream_events_during_warm"]:
+            raise SystemExit("warm reads triggered new upstream traffic")
         for name, case in result["extended"]["cases"].items():
             if any(
                 item.get("error") or item.get("status") not in (200, 429, 503)

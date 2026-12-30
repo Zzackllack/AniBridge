@@ -13,6 +13,11 @@ CASE_SLUGS = {
     "fixture-movie": "movie",
 }
 LISTING_PATHS = {"/animes", "/serien", "/movies"}
+TVDB_CASES = {
+    "123": "tv_example",
+    "124": "tv_known",
+    "125": "tv_mapped",
+}
 
 
 def parse_fixture_events(logs: str) -> list[dict]:
@@ -27,12 +32,27 @@ def parse_fixture_events(logs: str) -> list[dict]:
     return events
 
 
+def _tvdb_descriptor_case(path: str) -> str | None:
+    parts = [part for part in path.split("/") if part]
+    if "tvdb" not in parts or "shows" not in parts:
+        return None
+    index = parts.index("shows")
+    # Skyhook v2: /v2/tvdb/shows/{lang}/{id}/official
+    # Skyhook v1: /v1/tvdb/shows/{lang}/{id}
+    if index + 2 >= len(parts):
+        return None
+    return TVDB_CASES.get(parts[index + 2])
+
+
 def _event_case(event: dict) -> str | None:
     path = str(event.get("path", ""))
     for slug, case in CASE_SLUGS.items():
         if slug in path:
             return case
     if event.get("kind") == "canonical":
+        tvdb_case = _tvdb_descriptor_case(path)
+        if tvdb_case:
+            return tvdb_case
         text = json.dumps(event.get("query", {})) + " " + path
         for needle, case in (
             ("tt9900002", "tv_example"),
@@ -116,34 +136,29 @@ def summarize_events(events: list[dict], start: float) -> dict:
 
 
 def phase_summary(events: list[dict], start: float, snapshot: dict) -> dict:
-    provider_events = {
-        (event.get("provider"), event.get("path")): event
-        for event in events
-        if event.get("kind") == "provider"
-    }
-    listing_times = [
-        event["at"] - start
-        for event in provider_events.values()
-        if event.get("path") in LISTING_PATHS
+    provider_events = [event for event in events if event.get("kind") == "provider"]
+    listing_events = [
+        event for event in provider_events if event.get("path") in LISTING_PATHS
     ]
+    listing_times = [event["at"] - start for event in listing_events]
     title_times = [
         event["at"] - start
-        for event in provider_events.values()
+        for event in provider_events
         if _event_category(event) == "title"
     ]
     season_times = [
         event["at"] - start
-        for event in provider_events.values()
+        for event in provider_events
         if _event_category(event) == "season"
     ]
     episode_times = [
         event["at"] - start
-        for event in provider_events.values()
+        for event in provider_events
         if _event_category(event) == "episode"
     ]
     movie_times = [
         event["at"] - start
-        for event in provider_events.values()
+        for event in provider_events
         if _event_category(event) == "movie_detail"
     ]
     canonical_times = [
@@ -197,12 +212,16 @@ def phase_summary(events: list[dict], start: float, snapshot: dict) -> dict:
             mappings,
             key=lambda row: (row["relative_s"] is None, row["relative_s"] or 0),
         ),
-        "listing_completion_s": {
-            f"{event.get('provider')}:{event.get('path')}": event["at"] - start
-            for event in provider_events.values()
-            if event.get("path") in LISTING_PATHS
-        },
+        "listing_completion_s": _listing_completion(listing_events, start),
     }
+
+
+def _listing_completion(events: list[dict], start: float) -> dict[str, float]:
+    completion: dict[str, float] = {}
+    for event in sorted(events, key=lambda row: row.get("at", 0)):
+        key = f"{event.get('provider')}:{event.get('path')}"
+        completion.setdefault(key, event["at"] - start)
+    return completion
 
 
 def memory_extended(
@@ -270,6 +289,10 @@ def memory_extended(
     return peaks, detailed, role_peaks
 
 
+def _timestamp_value(value: object) -> float | None:
+    return value if isinstance(value, (int, float)) else None
+
+
 def case_summary(
     case_data: dict, start: float, events: list, event_summary: dict
 ) -> tuple[dict, dict]:
@@ -291,6 +314,13 @@ def case_summary(
         settled_signature = (
             complete_attempt.get("signature") if complete_attempt else None
         )
+        initial_started = _timestamp_value(initial.get("started") if initial else None)
+        first_correct_ended = _timestamp_value(
+            first_correct_attempt.get("ended") if first_correct_attempt else None
+        )
+        complete_ended = _timestamp_value(
+            complete_attempt.get("ended") if complete_attempt else None
+        )
         warm_matches = bool(
             warm_attempt
             and complete_attempt
@@ -305,26 +335,20 @@ def case_summary(
             "same_request_complete": bool(initial and initial.get("complete")),
             "settled": complete_attempt is not None,
             "first_correct_from_request_s": (
-                first_correct_attempt["ended"] - initial["started"]
-                if first_correct_attempt
-                and initial
-                and first_correct_attempt.get("ended")
+                first_correct_ended - initial_started
+                if first_correct_ended is not None and initial_started is not None
                 else None
             ),
             "first_correct_from_start_s": (
-                first_correct_attempt["ended"] - start
-                if first_correct_attempt and first_correct_attempt.get("ended")
-                else None
+                first_correct_ended - start if first_correct_ended is not None else None
             ),
             "settled_from_request_s": (
-                complete_attempt["ended"] - initial["started"]
-                if complete_attempt and initial and complete_attempt.get("ended")
+                complete_ended - initial_started
+                if complete_ended is not None and initial_started is not None
                 else None
             ),
             "settled_from_start_s": (
-                complete_attempt["ended"] - start
-                if complete_attempt and complete_attempt.get("ended")
-                else None
+                complete_ended - start if complete_ended is not None else None
             ),
             "settled_signature": settled_signature,
             "warm": warm_attempt,
