@@ -24,6 +24,7 @@ from .canonical_ids import identifiers
 from .mapping import CanonicalTitle, match_title, search_terms
 from .movie_canonical import ORIGIN as TMDB_ORIGIN
 from .movie_canonical import lookup as movie_lookup
+from .policy import LEGACY, IndexingPolicy
 from .radarr_movie_canonical import MATCHER as RADARR_MOVIE_MATCHER
 from .radarr_movie_canonical import ORIGIN as RADARR_ORIGIN
 from .radarr_movie_canonical import PROVENANCE as RADARR_MOVIE_PROVENANCE
@@ -111,8 +112,10 @@ class Enricher:
         cooldown_file: Path | None = None,
         storage_guard: Callable[[int], object] | None = None,
         descriptor_budget: int = descriptors.DESCRIPTOR_BUDGET,
+        policy: IndexingPolicy | None = None,
     ) -> None:
         self.sources, self.fetcher, self.clock = sources, fetcher, clock
+        self.policy = policy or LEGACY
         self.sessions = {}
         # Shared by all provider titles using this source. Per-title retry clocks
         # alone let the next queued title immediately hit a throttled origin.
@@ -330,6 +333,14 @@ class Enricher:
         state.db.execute("UPDATE worker_meta SET dirty=1")
         return outcome
 
+    def _rotate(self, state: State, *, background: bool) -> None:
+        # Interactive ticks do not consume the next reserved background turn.
+        if background or self.policy is LEGACY:
+            state.db.execute(
+                "UPDATE canonical_scheduler SET slot=(slot+1)%?",
+                (self.policy.canonical_slot_count(),),
+            )
+
     def _finish(
         self,
         state: State,
@@ -340,6 +351,7 @@ class Enricher:
         outcome: str,
         failures: int,
         mapped: bool,
+        background: bool = True,
         retry_after: int | None = None,
     ) -> None:
         """Acknowledge one tick inside the caller's transaction.
@@ -365,7 +377,7 @@ class Enricher:
                 delay,
                 canonical_cache.refresh_delay(state, row["title_id"], now),
             )
-        state.db.execute("UPDATE canonical_scheduler SET slot=(slot+1)%5")
+        self._rotate(state, background=background)
         state.db.execute(
             "UPDATE mapping_input SET input_hash=?,matcher=?,checked_at=?,next_due=?,outcome=?,failures=? WHERE title_id=?",
             (
@@ -409,19 +421,21 @@ class Enricher:
                 return False
             slot = (
                 state.db.execute("SELECT slot FROM canonical_scheduler").fetchone()[0]
-                % 5
+                % self.policy.canonical_slot_count()
             )
             # Reserve opportunities for old work and real retries even during a
             # growing first-pass queue. The tie-break stays durable and bounded.
-            priority = (
-                "m.checked_at IS NULL",
-                "m.checked_at IS NULL",
-                "m.next_due=0 AND m.checked_at IS NOT NULL",
-                "m.failures>0",
-                "m.checked_at IS NOT NULL AND m.next_due>0 AND m.failures=0",
-            )[slot]
+            priority = self.policy.canonical_priority(slot)
+            # Lightweight maps on demand only: background ticks keep retries and
+            # maintenance of previously examined titles, while an explicit
+            # title tick (including demand) remains eligible.
+            background_filter = (
+                ""
+                if title_id is not None or self.policy.canonical_unchecked_background
+                else " AND m.checked_at IS NOT NULL"
+            )
             row = state.db.execute(
-                f"SELECT m.*,t.display_title,t.year,t.media_type,s.changed_at FROM mapping_input m JOIN title t USING(title_id) JOIN title_schedule s USING(title_id) WHERE (m.next_due<=? OR (m.failures=0 AND (m.matcher IS NULL OR m.matcher<>? OR (EXISTS(SELECT 1 FROM canonical_cache c WHERE c.title_id=m.title_id) AND NOT EXISTS(SELECT 1 FROM matching_replay r WHERE r.title_id=m.title_id AND r.matcher=?))))) AND t.media_type IN ({','.join('?' for _ in kinds)}) AND (? IS NULL OR m.title_id=?) ORDER BY NOT ({priority}),m.next_due,m.title_id LIMIT 1",
+                f"SELECT m.*,t.display_title,t.year,t.media_type,s.changed_at FROM mapping_input m JOIN title t USING(title_id) JOIN title_schedule s USING(title_id) WHERE (m.next_due<=? OR (m.failures=0 AND (m.matcher IS NULL OR m.matcher<>? OR (EXISTS(SELECT 1 FROM canonical_cache c WHERE c.title_id=m.title_id) AND NOT EXISTS(SELECT 1 FROM matching_replay r WHERE r.title_id=m.title_id AND r.matcher=?))))) AND t.media_type IN ({','.join('?' for _ in kinds)}){background_filter} AND (? IS NULL OR m.title_id=?) ORDER BY NOT ({priority}){self.policy.canonical_order},m.next_due,m.title_id LIMIT 1",
                 (
                     now,
                     self.matcher,
@@ -475,7 +489,7 @@ class Enricher:
                 languages=tuple(self.sources.get("episode_languages", [])),
             ):
                 with state.db:
-                    state.db.execute("UPDATE canonical_scheduler SET slot=(slot+1)%5")
+                    self._rotate(state, background=title_id is None)
                 replay = state.db.execute(
                     "SELECT examined_at FROM matching_replay WHERE title_id=?",
                     (row["title_id"],),
@@ -688,6 +702,7 @@ class Enricher:
                                 outcome=outcome,
                                 failures=0,
                                 mapped=True,
+                                background=title_id is None,
                             )
                     except (
                         ValueError,
@@ -730,6 +745,7 @@ class Enricher:
                         outcome=outcome,
                         failures=failures,
                         mapped=bool(mapped),
+                        background=title_id is None,
                         retry_after=retry_after,
                     )
             if self.last_failure is not None and self.on_failure is not None:
