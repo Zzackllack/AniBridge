@@ -109,6 +109,15 @@ class DemandRunner:
             published=published,
         )
 
+    async def acknowledge(self, job: demand.Job, progress: Progress, now: int) -> None:
+        # Keep a damaged artifact from blocking unrelated jobs on this site.
+        # Retry the read without fetching pages or advancing the canonical clock.
+        try:
+            await self.finish(job, True)
+        except (OSError, sqlite3.Error, ValueError, TimeoutError):
+            progress.resume_at = now + 2
+            await self.report(job, "publication_failed", progress.resume_at)
+
     async def step(self) -> bool:
         state = self.state
         now = int(time.time())
@@ -132,8 +141,9 @@ class DemandRunner:
             if not progress.publishing:
                 if ready is None and progress.resume_at <= now:
                     ready = job
-            elif progress.generation <= acknowledged:
-                await self.finish(job, True)
+            elif progress.generation is None or progress.generation <= acknowledged:
+                if progress.resume_at <= now:
+                    await self.acknowledge(job, progress, now)
             else:
                 needs_export = True
         if needs_export and time.monotonic() >= self.next_export:
@@ -153,6 +163,10 @@ class DemandRunner:
         meta = self.state.meta()
         checked = meta["listing_checked_at"]
         if not checked or meta["next_listing"] <= now:
+            return True
+        # A previous successful traversal may predate a partially staged
+        # replacement. Its next page can be deferred by admission or backoff.
+        if self.state.db.execute("SELECT 1 FROM listing_page LIMIT 1").fetchone():
             return True
         # Only accelerate a normal, successful listing cadence. Never override
         # provider backoff or force a paginated movie inventory on a miss.
@@ -292,7 +306,10 @@ class DemandRunner:
             ).fetchone()
             if published is None:
                 await self.report(job, "no_offer")
-            await self.finish(job, published is not None)
+                await self.finish(job, False)
+            else:
+                progress.publishing = True
+                await self.acknowledge(job, progress, now)
 
     async def run(self, events: Events) -> None:
         next_prune = 0.0

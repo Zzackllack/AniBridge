@@ -11,6 +11,7 @@ ACTIONS = {
     "discovery": "Listing still in progress. Retry after more titles appear.",
     "detail": "Checking provider pages. Retry after collection.",
     "mapping": "Checking canonical metadata. Retry after matching.",
+    "publication_failed": "Cannot read the published revision. Check the reader, permissions and free space.",
     "publication": "Waiting for a readable revision. Check the collector if this persists.",
     "ambiguous": "Multiple titles match. Check the year, external ID and local corrections.",
     "no_candidate": "No unique candidate in checked inventory. Verify the provider and title.",

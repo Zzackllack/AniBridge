@@ -309,6 +309,7 @@ PHASES = frozenset(
         "detail",
         "mapping",
         "publication",
+        "publication_failed",
         "ambiguous",
         "no_candidate",
         "cooldown",

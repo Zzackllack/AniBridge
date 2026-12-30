@@ -195,6 +195,9 @@ def test_stale_listing_refresh_does_not_shortcut_retry(tmp_path):
         with state.db:
             state.db.execute("UPDATE worker_meta SET next_listing=?", (now + 2000,))
         assert not runner.discovery_pending(now + 1100)
+        with state.db:
+            state.db.execute("INSERT INTO listing_page(path) VALUES('/page-2')")
+        assert runner.discovery_pending(now + 1100)
         assert state.meta()["next_listing"] == now + 2000
     finally:
         state.close()
@@ -333,10 +336,23 @@ def test_title_batch_skips_duplicate_requests_and_reader_must_open(tmp_path):
         assert not state.db.execute("SELECT 1 FROM season_batch_checkpoint").fetchone()
         pointer = publish(config, state, now)
         database_file(config.output_dir, pointer).unlink()
-        with pytest.raises(ValueError, match="unsafe read database"):
-            await runner.step()
+        second = demand.submit(
+            tmp_path,
+            SITE,
+            query.parse(
+                {"t": "tvsearch", "q": "Unknown Show", "season": "1", "ep": "2"}
+            ),
+            now,
+        )
+        await runner.step()
+        assert demand.status(tmp_path, second, now) == "miss"
+        assert any(
+            row.phase == "publication_failed"
+            for row in demand.diagnostics(tmp_path, now)
+        )
         assert demand.status(tmp_path, key, now) == "pending"
         assert not demand_channel.hint(tmp_path, SITE)
+        runner.progress[key].resume_at = 0
         repaired = publish(config, state, now + 1)
         await runner.step()
         assert demand.status(tmp_path, key, now) == "published"
