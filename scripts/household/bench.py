@@ -765,6 +765,11 @@ def main() -> None:
     parser.add_argument(
         "--source", help="optional source revision recorded in the result"
     )
+    parser.add_argument(
+        "--expect-profile",
+        choices=("legacy", "balanced", "complete", "lightweight"),
+        help="fail if the generated worker policy differs from this profile",
+    )
     parser.add_argument("--logs-output", type=Path)
     args = parser.parse_args()
     scenario = args.scenario
@@ -797,6 +802,12 @@ def main() -> None:
                 result = exercise(args.mode, env, config)
                 if args.logs_output:
                     logs = compose(env, "logs", "--no-color")
+            if args.mode != "baseline":
+                service = "anibridge" if args.mode == "aio" else "api"
+                worker = json.loads(
+                    compose(env, "exec", "-T", service, "cat", "/config/worker.json")
+                )
+                result["indexing_profile"] = worker.get("indexing_profile", "legacy")
         finally:
             compose(env, "down", "--volumes", "--timeout", "90")
     if args.cpuset:
@@ -813,9 +824,21 @@ def main() -> None:
         args.logs_output.parent.mkdir(parents=True, exist_ok=True)
         args.logs_output.write_text(logs)
     print(data)
+    if args.expect_profile and result.get("indexing_profile") != args.expect_profile:
+        raise SystemExit("unexpected indexing profile")
     if scenario == "extended":
-        if result["extended"]["warm"]["new_upstream_events_during_warm"]:
+        evidence = result["extended"]
+        if evidence["warm"]["new_upstream_events_during_warm"]:
             raise SystemExit("warm reads triggered new upstream traffic")
+        phases = evidence["phases"]
+        if phases["first_inventory_s"] is None or phases["first_publication_s"] is None:
+            raise SystemExit("missing inventory or publication evidence")
+        if {m["provider"] for m in phases["mappings"]} != {
+            "aniworld.to",
+            "s.to",
+            "filmo.to",
+        }:
+            raise SystemExit("missing canonical mapping evidence")
         for name, case in result["extended"]["cases"].items():
             if any(
                 item.get("error") or item.get("status") not in (200, 429, 503)

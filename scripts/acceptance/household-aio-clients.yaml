@@ -1,0 +1,120 @@
+# Isolated cold AIO acceptance with real disposable Sonarr/Radarr/Prowlarr.
+# The AIO service never mounts client configuration or a client library.
+services:
+  anibridge:
+    image: '${ANIBRIDGE_AIO_IMAGE:?Set ANIBRIDGE_AIO_IMAGE to a local image or digest}'
+    ports: !reset []
+    environment:
+      HOUSEHOLD_AIO_FIXTURE: '${HOUSEHOLD_AIO_SCENARIO:?Set HOUSEHOLD_AIO_SCENARIO}'
+      HOUSEHOLD_AIO_DOWNLOAD_HOOK: '${HOUSEHOLD_AIO_DOWNLOAD_HOOK:?Set HOUSEHOLD_AIO_DOWNLOAD_HOOK}'
+      PYTHONPATH: /fixture:/opt
+      PROVIDER_ORDER: '${HOUSEHOLD_AIO_PROVIDER_ORDER:?Set HOUSEHOLD_AIO_PROVIDER_ORDER}'
+      ANIWORLD_BASE_URL: https://fixture.invalid
+      STO_BASE_URL: https://fixture.invalid
+      FILMO_BASE_URL: https://fixture.invalid
+      MEGAKINO_BASE_URL: https://fixture.invalid
+    volumes: !override
+      - config:/config
+      - api-state:/data
+      - worker-state:/state
+      - read-catalog:/read
+      - demand:/demand
+      - downloads:/downloads
+      - '${HOUSEHOLD_AIO_ROOT:?Set HOUSEHOLD_AIO_ROOT}/scripts/acceptance/household-aio-fixture:/fixture:ro'
+      - '${HOUSEHOLD_AIO_ROOT:?Set HOUSEHOLD_AIO_ROOT}/scripts/catalog/query_pilot/acceptance:/query-pilot-acceptance:ro'
+      - generated-media:/generated:ro
+      - fixture-control:/fixture-control:ro
+  sonarr:
+    image: lscr.io/linuxserver/sonarr@sha256:f247545d23ba8b233d6604575347e48a623fe6ad75dda02348bf81917f3b5c06
+    environment: {PUID: '1000', PGID: '1000', TZ: Etc/UTC}
+    volumes: [sonarr-state:/config, downloads:/downloads, library:/library]
+    networks: [default, metadata]
+    mem_limit: 512m
+    cpus: 1
+    logging: {driver: json-file, options: {max-size: 10m, max-file: '2'}}
+  radarr:
+    image: lscr.io/linuxserver/radarr@sha256:ade5937813c6ae415b29db729386e53fea3ecf067a019849bafbe2d2a6ec02ba
+    environment: {PUID: '1000', PGID: '1000', TZ: Etc/UTC}
+    volumes: [radarr-state:/config, downloads:/downloads, library:/library]
+    networks: [default, metadata]
+    mem_limit: 512m
+    cpus: 1
+    logging: {driver: json-file, options: {max-size: 10m, max-file: '2'}}
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr@sha256:f2b26429893d4c4cb71941b7ee50b1bdecd9d5f9f9e02d5410615e9f4f7c8d95
+    environment: {PUID: '1000', PGID: '1000', TZ: Etc/UTC}
+    volumes: [prowlarr-state:/config]
+    networks: [default]
+    mem_limit: 512m
+    cpus: 1
+    logging: {driver: json-file, options: {max-size: 10m, max-file: '2'}}
+  generate-tv:
+    image: '${ANIBRIDGE_AIO_IMAGE:?Set ANIBRIDGE_AIO_IMAGE}'
+    user: '0:0'
+    entrypoint: [python, /query-pilot-acceptance/generate.py]
+    volumes:
+      - '${HOUSEHOLD_AIO_ROOT:?Set HOUSEHOLD_AIO_ROOT}/scripts/catalog/query_pilot/acceptance:/query-pilot-acceptance:ro'
+      - generated-media:/generated
+      - library:/library
+    network_mode: none
+    mem_limit: 512m
+    cpus: 2
+    logging: {driver: json-file, options: {max-size: 10m, max-file: '1'}}
+  generate-movie:
+    image: '${ANIBRIDGE_AIO_IMAGE:?Set ANIBRIDGE_AIO_IMAGE}'
+    user: '0:0'
+    entrypoint: [python, /query-pilot-acceptance/generate_filmo.py]
+    volumes:
+      - '${HOUSEHOLD_AIO_ROOT:?Set HOUSEHOLD_AIO_ROOT}/scripts/catalog/query_pilot/acceptance:/query-pilot-acceptance:ro'
+      - generated-media:/generated
+      - library:/library
+    network_mode: none
+    mem_limit: 512m
+    cpus: 2
+    logging: {driver: json-file, options: {max-size: 10m, max-file: '1'}}
+  fixture-init:
+    image: '${ANIBRIDGE_AIO_IMAGE:?Set ANIBRIDGE_AIO_IMAGE}'
+    user: '0:0'
+    network_mode: none
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        mkdir -p /downloads/.harness /library/.harness
+        chown 1000:1000 /fixture-control /downloads /library /downloads/.harness /library/.harness
+    volumes:
+      - fixture-control:/fixture-control
+      - downloads:/downloads
+      - library:/library
+  tester:
+    image: '${ANIBRIDGE_AIO_IMAGE:?Set ANIBRIDGE_AIO_IMAGE}'
+    user: '1000:1000'
+    entrypoint: [python]
+    networks: [default]
+    volumes:
+      - '${HOUSEHOLD_AIO_ROOT:?Set HOUSEHOLD_AIO_ROOT}/scripts/acceptance/household-aio-driver:/driver:ro'
+      - '${HOUSEHOLD_AIO_ROOT:?Set HOUSEHOLD_AIO_ROOT}/scripts/catalog/query_pilot/acceptance:/query-pilot-acceptance:ro'
+      - config:/config:ro
+      - api-state:/data:ro
+      - worker-state:/state:ro
+      - read-catalog:/read:ro
+      - downloads:/downloads:ro
+      - library:/library:ro
+      - generated-media:/generated:ro
+      - sonarr-state:/sonarr-config:ro
+      - radarr-state:/radarr-config:ro
+      - prowlarr-state:/prowlarr-config:ro
+      - fixture-control:/fixture-control
+volumes:
+  generated-media:
+  library:
+  sonarr-state:
+  radarr-state:
+  prowlarr-state:
+  fixture-control:
+  downloads:
+
+networks:
+  default:
+    internal: true
+  metadata: {}
