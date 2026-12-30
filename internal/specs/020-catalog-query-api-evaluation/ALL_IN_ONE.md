@@ -39,7 +39,30 @@ priority search. Discovery starts from provider listings. Matching still
 requires unique canonical evidence, coordinates and an observed release.
 The local preparation command never grabs media. Operators can inspect
 counts and retry after cooldowns. RSS and broad searches do not enqueue
-unbounded work. A Web UI and selectable crawl profiles remain separate work.
+unbounded work. Season preparation reports only verified results on one page.
+A UI and persistent series pinning remain separate work.
+
+The household `indexing_profile` defaults to `balanced`. Old settings missing
+the key resolve to `complete`. Standalone workers without the key keep their
+legacy policy. The frozen v1 generator and current generator recognize earlier
+presets across stopped topology and profile changes. Reject manual edits.
+
+All profiles use the same ledger, leases, admission and publication gates.
+After four successive interactive page claims, normal scheduling gets a turn.
+Lightweight discovers inventory and retains retries and prepared-page upkeep.
+Balanced gives recent requests a bounded follow-up preference (32 titles,
+five minutes) alongside feed, new and historical work. Complete also admits
+parked descendants ahead of history and allows reconciliation to use half
+the hourly budget instead of one fifth. Mapping keeps retry and refresh turns
+even during first-pass collection. An interactive tick cannot spend a reserved
+background turn.
+
+The private demand queue retains at most 32 pending jobs for two minutes and
+128 completions for five minutes. Per-job phases expire with their jobs.
+An acknowledged generation requires a readable revision before notification.
+Each API process allows three waiters, ten seconds for publication and fifteen
+seconds total. Specific searches reserve the final 100 ms for cancellation and merging.
+The original query still verifies its own identifiers, corrections and filters.
 
 ## Limits and acceptance
 

@@ -46,25 +46,13 @@ Keep this list short; everything else is release or product work.
   and restart without duplicate jobs. Separate fixture, generated-media and
   live-provider results; list any remaining gap explicitly in the PR.
 
-## Progressive self-hosting proposal
+## Progressive self-hosting
 
-[Single-host priority indexing](../../../scripts/catalog/query_pilot/SELF_HOSTED.md)
-is opt-in. A specific first-page Torznab miss can promote work in the existing
-collector and wait briefly for verified publication. Provider admission,
-canonical matching, language filters and local corrections still apply.
-No client API keys, library access, callback or public write route are needed.
-
-Remaining acceptance work is to measure time to first usable release on fresh
-and mature real catalogs, including listing discovery, numbering differences,
-publisher contention and upstream cooldowns. Check cold TV and movie ID searches
-through supported clients and repeat after restart. A complete crawl is not a
-prerequisite for individual searches. Initial client validation may still need
-a release in the selected category. Local UI actions to prepare movies, seasons
-or series and display coverage remain future work.
-
-The [household presets](ALL_IN_ONE.md) support local preparation by ID.
-Full-catalog endurance, concurrent media processing on NAS hardware and the
-interactive coverage UI remain open.
+[Household presets](ALL_IN_ONE.md) enable priority indexing. Standalone
+[local demand](../../../scripts/catalog/query_pilot/SELF_HOSTED.md) stays opt-in.
+Keep empty-install, real-client generated-media and live metadata evidence
+separate. Full-provider endurance, concurrent media processing on NAS hardware,
+series pinning and the interactive coverage UI remain open.
 
 ## Public service gates (release)
 

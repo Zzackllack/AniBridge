@@ -66,3 +66,7 @@ Maintenance notice
 - `docker/household` is packaged in all three images. Retain the standalone
   API and worker entrypoints for legacy and remote use. Never copy test-only
   upstream hooks into a runtime image.
+- Preserve the frozen household v1 configuration generator. Exercise stopped
+  profile changes and both topologies with `scripts/household/switch.py`.
+  See [household acceptance](internal/agents/testing.md#household-acceptance)
+  for cold client tests, fixtures and evidence boundaries.
