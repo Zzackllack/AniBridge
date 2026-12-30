@@ -66,6 +66,9 @@ def test_legacy_settings_without_key_keep_complete_intent(household):
     )
     original = (json.dumps(legacy, indent=2) + "\n").encode()
     (config / "settings.json").write_bytes(original)
+    # Simulate a pre-receipt installation: the legacy worker predates the
+    # generated-file digest, while the upgrade must still preserve its intent.
+    (config / "worker.sha256").unlink(missing_ok=True)
     write_json(config / "worker.json", settings.worker_config_v1(legacy, "split"))
     credentials = (root / "data/credentials.json").read_bytes()
     marker = (config / setup.MARKER).read_bytes()
@@ -220,6 +223,7 @@ def test_manual_worker_edits_are_never_overwritten(household, interrupted):
         dict(worker, limits=dict(worker["limits"], publish_interval_s=400)),
         dict(worker, indexing_profile="turbo"),
         dict(worker, indexing_profile="complete"),
+        {key: value for key, value in worker.items() if key != "indexing_profile"},
     ):
         write_json(config / "worker.json", edit)
         before = (config / "worker.json").read_bytes()

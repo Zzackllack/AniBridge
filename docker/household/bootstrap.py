@@ -174,7 +174,6 @@ def provision(root: Path, mode: str) -> None:
                 )
             edited = (
                 recorded is not None
-                and "indexing_profile" in previous
                 and hashlib.sha256(worker.read_bytes()).hexdigest().encode() != recorded
             )
             if edited or not generated_worker_config(previous, preferences):
