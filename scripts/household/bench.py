@@ -802,7 +802,9 @@ def main() -> None:
                 result = exercise(args.mode, env, config)
                 if args.logs_output:
                     logs = compose(env, "logs", "--no-color")
-            if args.mode != "baseline":
+            if args.mode == "baseline":
+                result["indexing_profile"] = "legacy"
+            else:
                 service = "anibridge" if args.mode == "aio" else "api"
                 worker = json.loads(
                     compose(env, "exec", "-T", service, "cat", "/config/worker.json")
