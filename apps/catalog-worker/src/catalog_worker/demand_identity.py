@@ -26,20 +26,27 @@ TRUSTED_EVIDENCE = frozenset({"explicit_id", "exact_title_year", "reviewed"})
 
 def resolve(state: State, job: Job, *, names: tuple[str, ...] = ()) -> str | None:
     """Return a unique local title_id candidate, or None when unresolved."""
+    candidates = resolve_candidates(state, job, names=names)
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
+def resolve_candidates(
+    state: State, job: Job, *, names: tuple[str, ...] = ()
+) -> set[str]:
     if getattr(job, "provider", None) != state.provider:
-        return None
+        return set()
     mode = getattr(job, "mode", None)
     kind = MODE_KINDS.get(mode) if isinstance(mode, str) else None
     if kind is None:
-        return None
+        return set()
     requested = _requested_ids(job, MODE_NAMESPACES[mode])
     matched = _id_candidates(state, requested, kind)
     if matched:
-        return next(iter(matched)) if len(matched) == 1 else None
+        return matched
     year = _valid_year(getattr(job, "year", None))
     keys = _title_keys(getattr(job, "text", ""), names)
     if not keys:
-        return None
+        return set()
     return _name_candidates(state, keys, kind, year, requested)
 
 
@@ -119,7 +126,7 @@ def _name_candidates(
     kind: str,
     year: int | None,
     requested: dict[str, str],
-) -> str | None:
+) -> set[str]:
     ordered = sorted(keys)
     marks = ",".join("?" for _ in ordered)
     rows = state.db.execute(
@@ -133,7 +140,7 @@ def _name_candidates(
     )
     candidates = {row[0] for row in rows}
     if not candidates:
-        return None
+        return set()
     identifiers, conflicts = _stored_identifiers(state, candidates)
     candidates = {
         title_id
@@ -141,7 +148,7 @@ def _name_candidates(
         if title_id not in conflicts
         and not _conflicts(requested, identifiers.get(title_id, {}))
     }
-    return next(iter(candidates)) if len(candidates) == 1 else None
+    return candidates
 
 
 def _stored_identifiers(

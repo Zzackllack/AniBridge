@@ -129,6 +129,12 @@ def test_series_priority_and_fresh_complete_evidence(tmp_path, provider, title):
 
         complete(state, tid, episode, "episode")
         assert next_path(state, tid, job, NOW) is None
+        # A fresh prior check does not settle a subsequently changed batch row.
+        with state.db:
+            state.db.execute(
+                "INSERT INTO batch_observation VALUES(?,?)", (episode, "changed")
+            )
+        assert next_path(state, tid, job, NOW) == episode
     finally:
         state.close()
 

@@ -1,4 +1,4 @@
-"""Prepare a single release through the existing bounded Torznab search path."""
+"""Prepare an episode, season or movie through the existing bounded Torznab search path."""
 
 import argparse
 import time
@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 
 from catalog_core import magnet, query
 
+from .indexing import explain
 from .status import request
 
 
@@ -19,15 +20,19 @@ def parameters(argv: list[str] | None = None) -> dict[str, str]:
     episode.add_argument("tvdbid")
     episode.add_argument("season")
     episode.add_argument("ep")
+    season = sub.add_parser("season")
+    season.add_argument("tvdbid")
+    season.add_argument("season")
     movie = sub.add_parser("movie")
     movie.add_argument("tmdbid")
     # Free text intersects with canonical IDs and can hide localized titles.
     args = vars(parser.parse_args(argv))
-    args["t"] = "tvsearch" if args.pop("kind") == "episode" else "movie"
+    kind = args.pop("kind")
+    args["t"] = "movie" if kind == "movie" else "tvsearch"
     params = {name: value for name, value in args.items() if value is not None}
     try:
         parsed = query.parse(params)
-        if parsed.mode == "tvsearch" and not parsed.episode:
+        if kind == "episode" and not parsed.episode:
             parser.error("specify a positive episode number")
     except ValueError:
         parser.error("check the ID, coordinates")
@@ -57,7 +62,19 @@ def matches(raw: bytes, params: dict[str, str]) -> list[str]:
             and canonical is not None
             and canonical["namespace"] == "imdb"
         )
-        if canonical == expected or imdb_movie:
+        season_hit = (
+            parsed.mode == "tvsearch"
+            and parsed.episode is None
+            and payload["kind"] == "episode"
+            and canonical is not None
+            and canonical["episode"] is not None
+            and canonical["episode"] > 0
+            and canonical == dict(expected, episode=canonical["episode"])
+        )
+        exact = canonical == expected and (
+            parsed.mode == "movie" or parsed.episode is not None
+        )
+        if exact or imdb_movie or season_hit:
             releases.append(f"{label} ({payload['provider']}, {payload['language']})")
     return releases
 
@@ -81,6 +98,10 @@ def main() -> None:
             results = matches(raw, params)
             if results:
                 print(f"Ready in {time.monotonic() - start:.2f}s. No media downloaded.")
+                if params["t"] == "tvsearch" and "ep" not in params:
+                    print(
+                        "Partial season coverage. Only verified releases on this page are shown. Prepare missing episodes individually."
+                    )
                 print(*results, sep="\n")
                 return
         elif status not in (429, 503):
@@ -92,8 +113,9 @@ def main() -> None:
             "Search unavailable. Check household.status and API logs."
         ) from None
     print(
-        "No verified release yet. Check household.status, then retry in 60 seconds. Discovery, mapping, language or a provider cooldown can delay a result."
+        f"No verified release yet (HTTP {status}). Check household.status, then retry manually."
     )
+    explain(params)
     raise SystemExit(2)
 
 

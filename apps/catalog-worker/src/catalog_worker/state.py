@@ -628,6 +628,13 @@ class State:
                         "INSERT OR IGNORE INTO work(path,title_id,kind,due) VALUES(?,?,?,?)",
                         (link.path, tid, kind, now),
                     )
+            # Some title pages embed the first season's full episode rows.
+            # Accept positive evidence only. This is not a season traversal
+            # and cannot establish omissions or complete a season checkpoint.
+            if work["kind"] == "title" and page.episodes and work.get("interactive"):
+                from .batch import admit
+
+                admit(self, work, page, now, interval, historical_interval)
             if work["kind"] == "season":
                 from .batch import admit
 

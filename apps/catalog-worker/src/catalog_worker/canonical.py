@@ -117,6 +117,10 @@ class Enricher:
         self.sources, self.fetcher, self.clock = sources, fetcher, clock
         self.policy = policy or LEGACY
         self.sessions = {}
+        # A bare-ID hint and a later independent candidate check often need
+        # the same official descriptor. Keep only raw, short-lived responses
+        # so each consumer parses its own copy and validates identity as usual.
+        self.hint_bodies: dict[tuple[str, str], tuple[float, bytes]] = {}
         # Shared by all provider titles using this source. Per-title retry clocks
         # alone let the next queued title immediately hit a throttled origin.
         self.cooldowns = SourceCooldowns(cooldown_file)
@@ -183,12 +187,25 @@ class Enricher:
                 )
 
     async def request(
-        self, path: str, query: dict | None = None, *, origin=ORIGIN, bearer=None
+        self,
+        path: str,
+        query: dict | None = None,
+        *,
+        origin=ORIGIN,
+        bearer=None,
+        remember_hint: bool = False,
     ) -> object:
         self.failure_phase = request_phase(path)
         remaining = self.cooldowns.delay(origin, self.clock())
         if remaining > 0:
             raise AdmissionDeferred(math.ceil(remaining))
+        key = (origin, path)
+        cacheable = query is None and bearer is None
+        if cacheable and key in self.hint_bodies:
+            expires, body = self.hint_bodies[key]
+            if expires > self.clock():
+                return loads(body, CANONICAL_BODY_BYTES)
+            del self.hint_bodies[key]
         self.admit_request()
         first_hop = True
 
@@ -224,7 +241,17 @@ class Enricher:
                 response.retry_after, reason=response.outcome, status=response.status
             )
         try:
-            return loads(response.body, CANONICAL_BODY_BYTES)
+            parsed = loads(response.body, CANONICAL_BODY_BYTES)
+            if remember_hint and cacheable:
+                while self.hint_bodies and (
+                    len(self.hint_bodies) >= 8
+                    or sum(len(body) for _, body in self.hint_bodies.values())
+                    + len(response.body)
+                    > CANONICAL_BODY_BYTES
+                ):
+                    del self.hint_bodies[next(iter(self.hint_bodies))]
+                self.hint_bodies[key] = (self.clock() + 30, response.body)
+            return parsed
         except (ValueError, UnicodeError) as exc:
             raise CanonicalUnavailable(
                 None, reason="invalid_json", status=response.status

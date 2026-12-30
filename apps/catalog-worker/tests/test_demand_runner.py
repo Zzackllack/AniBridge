@@ -302,3 +302,47 @@ def test_restart_after_publication_before_first_journal_read(tmp_path):
         assert not runner.wakeup.is_set()
     finally:
         state.close()
+
+
+def test_title_batch_skips_duplicate_requests_and_reader_must_open(tmp_path):
+    from catalog_core.providers.aniworld import EpisodeRow
+    from catalog_worker.read_catalog import database_file
+
+    config, state, key = prepare(tmp_path)
+    collector = Collector(config, state, fetcher=object())
+    runner = DemandRunner(
+        tmp_path, collector, Enricher(config.canonical_sources), asyncio.Event()
+    )
+    now = int(time.time())
+
+    async def scenario():
+        await runner.step()
+        plan = collector.prepare()
+        assert plan.path == TITLE
+        page = Page(
+            (Link(SEASON, "Season"), Link(EPISODE, "One")),
+            (),
+            0,
+            "Example",
+            episodes=(EpisodeRow(EPISODE, "One", languages=("de-dub",)),),
+        )
+        collector.apply(Ready(plan, page))
+        await runner.step()
+        assert collector.priority_path is None
+        assert state.db.execute("SELECT count(*) FROM release").fetchone()[0] == 1
+        assert not state.db.execute("SELECT 1 FROM season_batch_checkpoint").fetchone()
+        pointer = publish(config, state, now)
+        database_file(config.output_dir, pointer).unlink()
+        with pytest.raises(ValueError, match="unsafe read database"):
+            await runner.step()
+        assert demand.status(tmp_path, key, now) == "pending"
+        assert not demand_channel.hint(tmp_path, SITE)
+        repaired = publish(config, state, now + 1)
+        await runner.step()
+        assert demand.status(tmp_path, key, now) == "published"
+        assert demand_channel.hint(tmp_path, SITE) == repaired["revision"]
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        state.close()

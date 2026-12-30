@@ -134,3 +134,31 @@ def test_preview_only_and_private_reader():
                 "/config",
                 "/read",
             }
+
+
+def test_season_prepare_verifies_specials_and_positive_episode(commands):
+    prepare, _ = commands
+    params = prepare.parameters(["season", "123", "0"])
+    expected = dict(namespace="tvdb", external_id="123", season=0, episode=1)
+    assert prepare.matches(feed(expected), params)
+    for wrong in (None, dict(expected, season=1), dict(expected, external_id="321")):
+        assert not prepare.matches(feed(wrong), params)
+
+
+def test_diagnostics_are_local_and_distinguish_ambiguity(commands, monkeypatch, capsys):
+    from household import indexing
+    from catalog_core import demand
+
+    monkeypatch.setattr(indexing.time, "time", lambda: 100)
+    monkeypatch.setattr(
+        demand,
+        "diagnostics",
+        lambda *args: [
+            demand.Diagnostic("s.to", "miss", "ambiguous", 12, 150),
+            demand.Diagnostic("aniworld.to", "published", "publication", 10, 0),
+        ],
+    )
+    indexing.explain({"t": "tvsearch", "tvdbid": "123", "apikey": "private-key"})
+    output = capsys.readouterr().out
+    assert "Multiple titles" in output and "Retry in 50s" in output
+    assert "filters" in output and "private-key" not in output

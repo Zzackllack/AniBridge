@@ -299,3 +299,131 @@ def status(directory: Path, key: str, now: int) -> str:
         if row["status"] == "pending" and job.created_at + PENDING_TTL <= now:
             return "expired"
         return row["status"]
+
+
+# Kept separate from the frozen v1 job payload. Old processes can still read
+# and finish these jobs during an upgrade. No extra copy of search text or IDs.
+PHASES = frozenset(
+    {
+        "discovery",
+        "detail",
+        "mapping",
+        "publication",
+        "ambiguous",
+        "no_candidate",
+        "cooldown",
+        "failed",
+        "unresolved",
+        "no_offer",
+    }
+)
+
+
+def record(directory: Path, key: str, phase: str, retry_at: int = 0) -> None:
+    _validate_key(key)
+    require(phase in PHASES, "invalid indexing phase")
+    integer(retry_at)
+    with _connect(directory, write=True) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS demand_phase(
+            key TEXT PRIMARY KEY, phase TEXT NOT NULL, retry_at INTEGER NOT NULL)""")
+        db.execute("""CREATE TRIGGER IF NOT EXISTS demand_phase_cleanup
+            AFTER DELETE ON demand_job BEGIN
+            DELETE FROM demand_phase WHERE key=old.key;
+            END""")
+        db.execute(
+            """INSERT OR REPLACE INTO demand_phase
+               SELECT key,?,? FROM demand_job WHERE key=? AND status='pending'""",
+            (phase, retry_at, key),
+        )
+
+
+def prune(directory: Path, now: int) -> None:
+    """Expire idle history too, even when nobody submits a replacement."""
+    integer(now)
+    with _connect(directory, write=True) as db:
+        db.execute(
+            """DELETE FROM demand_job WHERE
+               (status='pending' AND created_at<=?) OR finished_at<=?""",
+            (now - PENDING_TTL, now - COOLDOWN),
+        )
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    provider: str
+    status: str
+    phase: str
+    age_s: int
+    retry_at: int
+
+
+def diagnostics(
+    directory: Path, now: int, query: Query | None = None
+) -> list[Diagnostic]:
+    """Local read-only summary. Do not initialize a queue as the exec user."""
+    path = directory / FILENAME
+    if not path.is_file():
+        return []
+    with closing(
+        sqlite3.connect(
+            path.resolve().as_uri() + "?mode=ro", uri=True, timeout=SQLITE_TIMEOUT
+        )
+    ) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        if not db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name='demand_job'"
+        ).fetchone():
+            return []
+        phases = {}
+        if db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name='demand_phase'"
+        ).fetchone():
+            phases = {
+                key: (phase, retry)
+                for key, phase, retry in db.execute(
+                    "SELECT key,phase,retry_at FROM demand_phase LIMIT ?",
+                    (MAX_RETAINED + MAX_PENDING,),
+                )
+            }
+        result = []
+        for row in db.execute(
+            """SELECT * FROM demand_job WHERE
+               (status='pending' AND created_at>?) OR finished_at>?
+               ORDER BY created_at DESC LIMIT ?""",
+            (now - PENDING_TTL, now - COOLDOWN, MAX_PENDING + MAX_RETAINED),
+        ):
+            job = _read(row)
+            if query is not None and (
+                job.mode,
+                job.ids,
+                job.text,
+                job.year,
+                job.season,
+                job.episode,
+            ) != (
+                query.mode,
+                query.ids,
+                query.text,
+                query.year,
+                query.season,
+                query.episode,
+            ):
+                continue
+            phase, retry = phases.get(job.key, ("unknown", 0))
+            if phase not in PHASES:
+                phase = "unknown"
+            integer(retry)
+            if row["finished_at"] is not None:
+                retry = max(retry, integer(row["finished_at"]) + COOLDOWN)
+            result.append(
+                Diagnostic(
+                    job.provider,
+                    row["status"],
+                    phase,
+                    max(0, now - job.created_at),
+                    retry,
+                )
+            )
+        return result

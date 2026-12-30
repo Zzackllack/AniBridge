@@ -376,3 +376,25 @@ def test_expiring_unretryable_attempt_preserves_replacement_and_completed_jobs(
     demand.finish(tmp_path, replacement, NOW, published=True)
     demand.expire(tmp_path, replacement)
     assert demand.status(tmp_path, replacement, NOW) == "published"
+
+
+def test_local_diagnostics_expire_with_job_and_do_not_create_database(tmp_path):
+    assert demand.diagnostics(tmp_path, NOW) == []
+    assert not (tmp_path / demand.FILENAME).exists()
+    query = tv(season="0", ep="2")
+    key = demand.submit(tmp_path, PROVIDER, query, NOW)
+    demand.record(tmp_path, key, "discovery")
+    demand.record(tmp_path, key, "cooldown", NOW + 80)
+    assert demand.diagnostics(tmp_path, NOW + 10, query) == [
+        demand.Diagnostic(PROVIDER, "pending", "cooldown", 10, NOW + 80)
+    ]
+    assert demand.diagnostics(tmp_path, NOW + 10, tv(season="1", ep="2")) == []
+    demand.finish(tmp_path, key, NOW + 12, published=False)
+    assert (
+        demand.diagnostics(tmp_path, NOW + 15)[0].retry_at == NOW + 12 + demand.COOLDOWN
+    )
+    demand.prune(tmp_path, NOW + 12 + demand.COOLDOWN)
+    demand.record(tmp_path, key, "publication")
+    with closing(sqlite3.connect(tmp_path / demand.FILENAME)) as db:
+        for table in ("demand_job", "demand_phase"):
+            assert not db.execute(f"SELECT * FROM {table}").fetchall()

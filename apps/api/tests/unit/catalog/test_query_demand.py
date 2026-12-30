@@ -578,3 +578,28 @@ def test_rate_limit_does_not_schedule_a_crawl(tmp_path, monkeypatch):
     with pytest.raises(Unavailable, match="http_429"):
         asyncio.run(search.search({"t": "tvsearch", "q": "Example"}, now=NOW))
     assert not queue.submits
+
+
+def test_slow_sibling_cannot_erase_a_hit_on_reread(tmp_path, monkeypatch):
+    cancelled = asyncio.Event()
+
+    async def stalled():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    queue = FakeQueue(status=lambda *args: "published")
+    monkeypatch.setattr(query_demand, "demand", queue)
+    monkeypatch.setattr(query_demand, "TOTAL_BUDGET_S", 1.0)
+    search, _ = make_search(
+        tmp_path,
+        ProviderStub("aniworld.to", ([], 0, {}), ([row()], 1, {})),
+        ProviderStub("s.to", ([], 0, {}), stalled),
+    )
+    rows, total, headers = asyncio.run(
+        search.search({"t": "tvsearch", "tvdbid": "123"}, now=NOW)
+    )
+    assert rows == [row()] and total == 1
+    assert headers["X-AniBridge-Catalog-Unavailable"] == "s.to"
+    assert cancelled.is_set() and search.waiters == search.active == 0

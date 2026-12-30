@@ -47,7 +47,9 @@ async def _tvdb_hints(enricher: Enricher, state: State, tvdb: str) -> tuple[str,
     _prepare(enricher, state)
     # Sonarr v5 resolves a bare TVDB ID through the official-season show route,
     # not the text search endpoint (tvdb: prefixes are client-side parsing).
-    payload = await enricher.request("/v2/tvdb/shows/eng/" + tvdb + "/official")
+    payload = await enricher.request(
+        "/v2/tvdb/shows/eng/" + tvdb + "/official", remember_hint=True
+    )
     if not isinstance(payload, dict):
         return ()
     raw_id = payload.get("tvdbId")
@@ -120,7 +122,9 @@ async def _radarr_movie_hints(
     if enricher.sources.get("movie", "off") != "radarr":
         return ()
     _prepare(enricher, state)
-    payload = await enricher.request("/v1/movie/" + tmdb, origin=RADARR_ORIGIN)
+    payload = await enricher.request(
+        "/v1/movie/" + tmdb, origin=RADARR_ORIGIN, remember_hint=True
+    )
     # Reuse the detail validator from the existing keyless movie adapter; its
     # public lookup performs an extra request that this one-request path forbids.
     candidate, _, movie_id = radarr_movie_canonical._movie(payload)

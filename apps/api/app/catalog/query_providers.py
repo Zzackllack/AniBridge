@@ -40,6 +40,36 @@ def _provider_searchable(search: Search, options: dict) -> bool:
     return True
 
 
+async def _interactive_results(requests: list) -> list:
+    """Give siblings a short merge window once a specific search has a hit.
+
+    A slow empty or unavailable provider must not consume the outer deadline
+    and discard an already verified result. RSS and paginated reads still
+    need the entire window for their ordering and total.
+    """
+    tasks = [asyncio.create_task(request) for request in requests]
+    pending = set(tasks)
+    try:
+        while pending:
+            done, pending = await asyncio.wait(
+                pending, return_when=asyncio.FIRST_COMPLETED
+            )
+            if pending and any(
+                not task.cancelled() and task.exception() is None and task.result()[0]
+                for task in done
+            ):
+                _, pending = await asyncio.wait(pending, timeout=0.2)
+                break
+    finally:
+        for task in pending:
+            task.cancel()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+    return [
+        TimeoutError() if task in pending else result
+        for task, result in zip(tasks, results, strict=True)
+    ]
+
+
 class ProviderSearch:
     """Merge finite provider pages; an unavailable provider cannot erase siblings."""
 
@@ -92,10 +122,13 @@ class ProviderSearch:
         rows, total, headers, failed = [], 0, {}, []
         # Start bounded searches together so one provider cannot consume
         # the entire deadline before a healthy sibling has been queried.
-        results = await asyncio.gather(
-            *(search.search(params, _window=window, **options) for search in searches),
-            return_exceptions=True,
-        )
+        requests = [
+            search.search(params, _window=window, **options) for search in searches
+        ]
+        if getattr(self, "demand_dir", None) is not None and _demand_candidate(parsed):
+            results = await _interactive_results(requests)
+        else:
+            results = await asyncio.gather(*requests, return_exceptions=True)
         stale_age = None
         age_header = "X-AniBridge-Catalog-Age"
         for search, result in zip(searches, results, strict=True):

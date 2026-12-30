@@ -7,15 +7,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from catalog_core import demand, demand_channel
+from catalog_core.protocol import Request
 from catalog_core.providers.transport import AdmissionDeferred
 
 from .canonical import Enricher
 from .collector import Collector
 from .demand_hints import hints
-from .demand_identity import resolve
+from .demand_identity import resolve_candidates
 from .demand_paths import next_path
 from .events import Events
 from .publication_base import receipt
+from .query_reader import execute
 from .read_catalog import provider_root, read_pointer
 
 
@@ -29,6 +31,7 @@ class Progress:
     resume_at: int = 0
     generation: int | None = None
     publishing: bool = False
+    reported: tuple[str, int] | None = None
 
 
 class DemandRunner:
@@ -49,6 +52,32 @@ class DemandRunner:
         self.progress: dict[str, Progress] = {}
         self.next_export = 0.0
 
+    async def report(self, job: demand.Job, phase: str, retry_at: int = 0) -> None:
+        progress = self.progress[job.key]
+        if progress.reported != (phase, retry_at):
+            await asyncio.to_thread(
+                demand.record, self.directory, job.key, phase, retry_at
+            )
+            progress.reported = phase, retry_at
+
+    def readable(self, job: demand.Job, pointer: dict) -> bool:
+        # A committed pointer can outlive a removed or unreadable artifact.
+        # Exercise the actual leased reader, not another full digest scan.
+        response = execute(
+            self.collector.config.output_dir,
+            Request(
+                operation="recent",
+                provider=job.provider,
+                params={"t": "search"},
+                limit=1,
+            ),
+            int(time.time()),
+        )
+        return (
+            response.revision == pointer["revision"]
+            and response.snapshot_digest == pointer["artifact"]["sqlite_sha256"]
+        )
+
     async def finish(self, job: demand.Job, published: bool) -> None:
         if published:
             # Publication acknowledges a generation only after committing its pointer.
@@ -62,6 +91,8 @@ class DemandRunner:
             if stored != receipt(self.collector.config, pointer):
                 # The next step will recheck the job after the publisher has
                 # acknowledged its pointer. Until then leave the job pending.
+                return
+            if not await asyncio.to_thread(self.readable, job, pointer):
                 return
             if pointer["revision"] != demand_channel.hint(self.directory, job.provider):
                 await asyncio.to_thread(
@@ -108,14 +139,15 @@ class DemandRunner:
         if needs_export and time.monotonic() >= self.next_export:
             # All providers still share the normal one-child gate and backoff.
             self.wakeup.set()
-            self.next_export = time.monotonic() + 5
+            self.next_export = time.monotonic() + 1
         if ready is not None:
             current = self.progress[ready.key]
             try:
                 await self.advance(ready, current, now)
             except AdmissionDeferred as exc:
                 current.resume_at = int(time.time()) + max(1, exc.seconds)
-        return True
+                await self.report(ready, "cooldown", current.resume_at)
+        return bool(ready or needs_export)
 
     def discovery_pending(self, now: int) -> bool:
         meta = self.state.meta()
@@ -148,17 +180,32 @@ class DemandRunner:
         state = self.state
         tid = progress.title_id
         if tid is None:
-            tid = resolve(state, job, names=progress.names or ())
-            if tid is None and job.ids and progress.names is None:
-                names = await hints(self.enricher, state, job)
-                progress.names = names
-                if names:
-                    tid = resolve(state, job, names=names)
-            if tid is None:
-                if (job.text or progress.names) and self.discovery_pending(now):
-                    raise AdmissionDeferred(1)
+            candidates = resolve_candidates(state, job, names=progress.names or ())
+            if not candidates and job.ids and progress.names is None and not job.text:
+                await self.report(job, "mapping")
+                progress.names = await hints(self.enricher, state, job)
+                candidates = resolve_candidates(state, job, names=progress.names)
+            if len(candidates) > 1:
+                await self.report(job, "ambiguous")
                 await self.finish(job, False)
                 return
+            if not candidates:
+                if (job.text or progress.names) and self.discovery_pending(now):
+                    meta = state.meta()
+                    retry = max(meta["blocked_until"], meta["next_listing"])
+                    progress.resume_at = max(now + 1, retry)
+                    await self.report(
+                        job,
+                        "cooldown" if retry > now else "discovery",
+                        max(0, retry) if retry > now else 0,
+                    )
+                    return
+                await self.report(
+                    job, "no_candidate" if job.text or progress.names else "unresolved"
+                )
+                await self.finish(job, False)
+                return
+            tid = candidates.pop()
             progress.title_id = tid
 
         # A normal publisher may acknowledge and clear the journal while
@@ -176,10 +223,15 @@ class DemandRunner:
             or len(progress.paths)
             < self.collector.config.limits["title_requests_per_slice"]
         ):
+            blocked = state.meta()["blocked_until"]
+            if blocked > now:
+                raise AdmissionDeferred(blocked - now)
+            await self.report(job, "detail")
             progress.paths.add(path)
             self.collector.priority_path = path
             return
 
+        await self.report(job, "mapping")
         await self.enricher.tick(state, now, title_id=tid)
         if job.ids:
             # A background tick may have already failed this lookup, in which
@@ -190,7 +242,11 @@ class DemandRunner:
             ).fetchone()
             if failed:
                 if failed[0] >= job.created_at + demand.PENDING_TTL:
-                    await asyncio.to_thread(demand.expire, self.directory, job.key)
+                    if self.collector.config.indexing_profile == "legacy":
+                        await asyncio.to_thread(demand.expire, self.directory, job.key)
+                    else:
+                        await self.report(job, "failed", failed[0])
+                        await self.finish(job, False)
                     return
                 raise AdmissionDeferred(failed[0] - now)
         if self.enricher.last_work in {
@@ -199,7 +255,27 @@ class DemandRunner:
             "source_cooldown",
         }:
             raise AdmissionDeferred(2)
+        # Enrichment may have identified a different native season or episode.
+        # Re-evaluate the exact path under the original per-job slice.
+        if (
+            job.episode
+            and len(progress.paths)
+            < self.collector.config.limits["title_requests_per_slice"]
+        ):
+            mapped = next_path(
+                state,
+                tid,
+                job,
+                now,
+                fresh_s=self.collector.config.limits["active_interval_s"],
+            )
+            if mapped and mapped not in progress.paths:
+                self.collector.priority_path = mapped
+                progress.paths.add(mapped)
+                await self.report(job, "detail")
+                return
         self.remember_change(progress)
+        await self.report(job, "publication")
         if progress.generation is not None:
             progress.publishing = True
         else:
@@ -214,11 +290,19 @@ class DemandRunner:
                                  WHERE title_id=?)""",
                 (tid, tid),
             ).fetchone()
+            if published is None:
+                await self.report(job, "no_offer")
             await self.finish(job, published is not None)
 
     async def run(self, events: Events) -> None:
+        next_prune = 0.0
         while True:
             try:
+                if time.monotonic() >= next_prune:
+                    next_prune = time.monotonic() + 60
+                    await asyncio.to_thread(
+                        demand.prune, self.directory, int(time.time())
+                    )
                 busy = await self.step()
             except (OSError, sqlite3.Error, ValueError, TimeoutError) as exc:
                 self.collector.priority_path = None
