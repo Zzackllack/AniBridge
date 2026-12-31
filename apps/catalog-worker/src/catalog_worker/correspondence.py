@@ -96,6 +96,16 @@ def decisions(state: State, tid: str, *, contextual: bool = False) -> list[Decis
             (tid, parents[0][1] if len(parents) == 1 else ""),
         )
     }
+    # Native numbering can contradict a weak cross-season match, but can
+    # never prove a match. Keep within-season swaps and established season
+    # correspondences. Without an anchor, a different row at the destination
+    # or a gap inside a numbered run needs more evidence.
+    native_numbers = defaultdict(set)
+    for season, number in db.execute(
+        "SELECT native_season,native_episode FROM entity WHERE title_id=? AND kind='episode'",
+        (tid,),
+    ):
+        native_numbers[season].add(number)
     existing, occupied = {}, {}
     if len(parents) == 1:
         for eid, season, episode in db.execute(
@@ -198,30 +208,24 @@ def decisions(state: State, tid: str, *, contextual: bool = False) -> list[Decis
                     )
                 elif len(candidates) != 1:
                     reason = "alias_conflict"
-                else:
-                    coordinate = next(iter(candidates))
-                    if (
-                        eid in existing
-                        and existing[eid] != coordinate
-                        or coordinate in occupied
-                        and occupied[coordinate] != eid
-                    ):
-                        reason = "coordinate_conflict"
-                    else:
-                        result.append(
-                            Decision(
-                                eid,
-                                mid,
-                                "already_mapped" if eid in existing else "accepted",
-                                coordinate,
-                            )
-                        )
-                        occupied[coordinate] = eid
-                        continue
-            else:
+            if len(candidates) == 1 and not problems:
                 coordinate = next(iter(candidates))
+                season, number = coordinate
+                unproved_move = (
+                    proven is None
+                    and native != season
+                    and (
+                        number in native_numbers[season]
+                        or (
+                            number not in native_numbers[native]
+                            and number - 1 in native_numbers[native]
+                            and number + 1 in native_numbers[native]
+                        )
+                    )
+                )
                 if (
-                    eid in existing
+                    unproved_move
+                    or eid in existing
                     and existing[eid] != coordinate
                     or coordinate in occupied
                     and occupied[coordinate] != eid
@@ -236,7 +240,6 @@ def decisions(state: State, tid: str, *, contextual: bool = False) -> list[Decis
                             coordinate,
                         )
                     )
-                    # Also fence simultaneous candidates for one coordinate.
                     occupied[coordinate] = eid
                     continue
         if eid in existing and reason != "coordinate_conflict":

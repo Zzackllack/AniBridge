@@ -4,8 +4,11 @@ import argparse
 import json
 import os
 import subprocess
+import time
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
+
+from .indexing import explain
 
 
 def request(
@@ -99,6 +102,8 @@ def report(aio: bool) -> None:
     config = json.loads(Path("/config/worker.json").read_text())
     token = Path("/config/metadata-token").read_text().strip()
     ledgers = progress() if aio else {}
+    print(f"Indexing profile {config.get('indexing_profile', 'legacy')}")
+    explain()
     available = 0
     failed = False
     for site in config["providers"]:
@@ -124,6 +129,18 @@ def report(aio: bool) -> None:
                 f"  {ledger['counts']['title']} discovered, {mapping['title_mapped']} mapped, "
                 f"{mapping['episode_mapped']} mapped episodes, "
                 f"{ledger['counts']['release']} observed releases, last state {outcome}"
+            )
+            if ledger["blocked_until"] > time.time():
+                print(
+                    f"  Provider cooldown. Retry in {int(ledger['blocked_until'] - time.time()) + 1}s."
+                )
+            if not ledger["listing_checked_at"]:
+                print("  Initial listing incomplete. Missing titles may still appear.")
+            queue = ledger["progress"]["canonical_queue"]
+            if config.get("indexing_profile") == "lightweight":
+                print(f"  {queue['never_checked']} titles awaiting a mapping request")
+            print(
+                f"  {queue['due_now']} mapping checks due, {mapping['ambiguous_ids']} ambiguous IDs, {ledger['failed_pages']} failed pages"
             )
     if failed or 0 < available < len(config["providers"]):
         print("degraded: inspect collector logs and retry the specific search")

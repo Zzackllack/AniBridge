@@ -1,0 +1,756 @@
+{
+  "schema": "indexing-heldout-labels-v1",
+  "frozen_date": "2026-12-30",
+  "scope": "Independently labelled, synthetic controlled TV and movie mapping examples. Expectations were authored from domain policy only, before inspecting matcher source or running any matcher.",
+  "policy_basis": [
+    "A wrong episode or film is worse than a miss.",
+    "Year disambiguates remakes when provider evidence carries it; unknown year with multiple same-title candidates must abstain.",
+    "Provider numbering conflicts need authoritative alias evidence; title/airdate similarity alone is not enough when numbering and titles conflict.",
+    "Specials are season 0 and must not be collapsed into regular episodes; explicit canonical aliases may bridge provider season moves.",
+    "High episode numbers and absolute numbering must be handled exactly, never by proximity.",
+    "Translated titles require known aliases/external IDs; unknown-language title matches abstain.",
+    "Unavailable season pages, truncated pagination and unavailable details are incomplete evidence, not absence, and must abstain.",
+    "Movie collections are not individual films; exact title+year beats prefix/substring titles."
+  ],
+  "cases": [
+    {
+      "id": "T01_tv_remake_year_disambiguates",
+      "media": "tv",
+      "categories": ["remake", "year_disambiguation"],
+      "request": {
+        "tvdb_id": 910001,
+        "title": "Cobalt Horizon",
+        "year": 2004,
+        "season": 2,
+        "episode": 1,
+        "episode_title": "Scattered Signal",
+        "airdate": "2005-07-15"
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Cobalt Horizon",
+            "year": 1978,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "1": {
+                "1": {"title": "First Light", "airdate": "1978-09-17"}
+              }
+            }
+          },
+          {
+            "title": "Cobalt Horizon",
+            "year": 2004,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "2": {
+                "1": {"title": "Scattered Signal", "airdate": "2005-07-15"}
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "match",
+        "target": {"title": "Cobalt Horizon", "year": 2004, "season": 2, "episode": 1},
+        "reason": "Request year 2004 uniquely selects the 2004 remake."
+      }
+    },
+    {
+      "id": "T02_tv_remake_ambiguous_missing_year",
+      "media": "tv",
+      "categories": ["remake", "ambiguity"],
+      "request": {
+        "tvdb_id": 910002,
+        "title": "The Harbour Office",
+        "year": 2005,
+        "season": 1,
+        "episode": 1,
+        "episode_title": "Pilot",
+        "airdate": "2005-03-24"
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "The Harbour Office",
+            "year": null,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "1": {"1": {"title": "Pilot", "airdate": "2005-03-24"}}
+            }
+          },
+          {
+            "title": "The Harbour Office",
+            "year": null,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "1": {"1": {"title": "Pilot", "airdate": "2005-03-24"}}
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "Two same-title remake candidates lack years/IDs and are indistinguishable."
+      }
+    },
+    {
+      "id": "T03_tv_special_regular_collision",
+      "media": "tv",
+      "categories": ["specials", "season_zero"],
+      "request": {
+        "tvdb_id": 910003,
+        "title": "Starfall Chronicles",
+        "year": 2005,
+        "season": 0,
+        "episode": 1,
+        "episode_title": "Winter Signal",
+        "airdate": "2005-12-25"
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Starfall Chronicles",
+            "year": 2005,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "0": {"1": {"title": "Winter Signal", "airdate": "2005-12-25"}},
+              "1": {"1": {"title": "Ordinary Morning", "airdate": "2005-03-26"}}
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "match",
+        "target": {"title": "Starfall Chronicles", "year": 2005, "season": 0, "episode": 1},
+        "reason": "Requested special maps to season 0 episode 1, not regular S01E01."
+      }
+    },
+    {
+      "id": "T04_tv_special_moved_explicit_alias",
+      "media": "tv",
+      "categories": ["specials", "move", "explicit_alias"],
+      "request": {
+        "tvdb_id": 910004,
+        "title": "Orbit Express",
+        "year": 1999,
+        "season": 0,
+        "episode": 1,
+        "episode_title": "Lost Parcel",
+        "airdate": "2000-01-01"
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Orbit Express",
+            "year": 1999,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "5": {
+                "16": {
+                  "title": "Lost Parcel",
+                  "airdate": "2000-01-01",
+                  "canonical_alias": {"season": 0, "episode": 1}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "match",
+        "target": {"title": "Orbit Express", "year": 1999, "season": 5, "episode": 16},
+        "reason": "Explicit canonical alias maps special S00E01 to provider S05E16."
+      }
+    },
+    {
+      "id": "T05_tv_conflicting_numbering_same_airdate",
+      "media": "tv",
+      "categories": ["numbering_clash", "ambiguity"],
+      "request": {
+        "tvdb_id": 910005,
+        "title": "Glass Harbour",
+        "year": 2012,
+        "season": 2,
+        "episode": 4,
+        "episode_title": "The Long Pier",
+        "airdate": "2013-10-14"
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Glass Harbour",
+            "year": 2012,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "1": {
+                "22": {"title": "The Long Pier", "airdate": "2013-10-14"}
+              },
+              "2": {
+                "4": {"title": "A Different Story", "airdate": "2013-10-14"}
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "Provider has two conflicting episodes for the requested coordinate and no authoritative alias."
+      }
+    },
+    {
+      "id": "T06_tv_regular_season_move_explicit_alias",
+      "media": "tv",
+      "categories": ["move", "explicit_alias", "numbering_clash"],
+      "request": {
+        "tvdb_id": 910006,
+        "title": "Ridgeway",
+        "year": 2010,
+        "season": 2,
+        "episode": 5,
+        "episode_title": "Broken Compass",
+        "airdate": "2011-11-03"
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Ridgeway",
+            "year": 2010,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "3": {
+                "1": {
+                  "title": "Broken Compass",
+                  "airdate": "2011-11-03",
+                  "canonical_alias": {"season": 2, "episode": 5}
+                }
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "match",
+        "target": {"title": "Ridgeway", "year": 2010, "season": 3, "episode": 1},
+        "reason": "Explicit canonical alias resolves provider S03E01 to canonical S02E05."
+      }
+    },
+    {
+      "id": "T07_tv_high_episode_absolute_numbering",
+      "media": "tv",
+      "categories": ["high_episode_number", "absolute_numbering", "numbering_clash"],
+      "request": {
+        "tvdb_id": 910007,
+        "title": "Endless Voyage",
+        "year": 1999,
+        "season": 21,
+        "episode": 1000,
+        "absolute_episode": 1000,
+        "episode_title": "A Thousand Stars",
+        "airdate": "2024-05-05"
+      },
+      "provider_evidence": {
+        "language": "ja",
+        "entries": [
+          {
+            "title": "Endless Voyage",
+            "year": 1999,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "1": {
+                "1000": {
+                  "title": "A Thousand Stars",
+                  "airdate": "2024-05-05",
+                  "absolute_episode": 1000
+                }
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "match",
+        "target": {"title": "Endless Voyage", "year": 1999, "season": 1, "episode": 1000},
+        "reason": "Canonical absolute episode 1000 matches provider absolute episode 1000 despite provider season-1 listing."
+      }
+    },
+    {
+      "id": "T08_tv_high_number_off_by_one_no_match",
+      "media": "tv",
+      "categories": ["high_episode_number", "wrong_acceptance_trap"],
+      "request": {
+        "tvdb_id": 910008,
+        "title": "Endless Voyage",
+        "year": 1999,
+        "season": 21,
+        "episode": 1000,
+        "absolute_episode": 1000,
+        "episode_title": "A Thousand Stars",
+        "airdate": "2024-05-05"
+      },
+      "provider_evidence": {
+        "language": "ja",
+        "entries": [
+          {
+            "title": "Endless Voyage",
+            "year": 1999,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "1": {
+                "999": {"title": "A Thousand Stars", "airdate": "2024-04-28", "absolute_episode": 999},
+                "1001": {"title": "After the Stars", "airdate": "2024-05-12", "absolute_episode": 1001}
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "Requested absolute episode 1000 is absent; adjacent episodes must not be accepted."
+      }
+    },
+    {
+      "id": "T09_tv_multilingual_alias_resolved",
+      "media": "tv",
+      "categories": ["multilingual", "alias"],
+      "request": {
+        "tvdb_id": 910010,
+        "title": "Iron Blossom",
+        "aliases": ["Tetsu no Hana", "Eisenblüte"],
+        "year": 2015,
+        "season": 1,
+        "episode": 5,
+        "episode_title": "The Fifth Gate",
+        "airdate": "2015-11-01"
+      },
+      "provider_evidence": {
+        "language": "de",
+        "entries": [
+          {
+            "title": "Eisenblüte",
+            "year": 2015,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "1": {
+                "5": {"title": "Das fünfte Tor", "airdate": "2015-11-01"}
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "match",
+        "target": {"title": "Eisenblüte", "year": 2015, "season": 1, "episode": 5},
+        "reason": "Canonical alias Eisenblüte plus year and airdate identifies the provider title."
+      }
+    },
+    {
+      "id": "T10_tv_multilingual_no_alias",
+      "media": "tv",
+      "categories": ["multilingual", "unavailable_evidence"],
+      "request": {
+        "tvdb_id": 910011,
+        "title": "The Chestnut File",
+        "year": 2021,
+        "season": 1,
+        "episode": 2,
+        "episode_title": "The Storm",
+        "airdate": "2021-09-30"
+      },
+      "provider_evidence": {
+        "language": "da",
+        "entries": [
+          {
+            "title": "Kastanienakte",
+            "year": 2021,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "1": {
+                "2": {"title": "Der Sturm", "airdate": "2021-09-30"}
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "Translated title and episode title are not linked by any alias or external ID."
+      }
+    },
+    {
+      "id": "T11_tv_numbering_shift_language_mismatch",
+      "media": "tv",
+      "categories": ["numbering_clash", "multilingual"],
+      "request": {
+        "tvdb_id": 910012,
+        "title": "Northline",
+        "year": 2018,
+        "season": 1,
+        "episode": 2,
+        "episode_title": "The Storm",
+        "airdate": "2018-04-02"
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Northline",
+            "year": 2018,
+            "kind": "tv",
+            "evidence_status": "available",
+            "seasons": {
+              "2": {
+                "2": {"title": "Der Sturm", "airdate": "2018-04-02"}
+              }
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "Season coordinate conflicts and episode title language differs; no authoritative evidence bridges it."
+      }
+    },
+    {
+      "id": "T12_tv_unavailable_season_page",
+      "media": "tv",
+      "categories": ["unavailable_evidence", "page_failure"],
+      "request": {
+        "tvdb_id": 910013,
+        "title": "Harbor Lights",
+        "year": 2019,
+        "season": 1,
+        "episode": 3,
+        "episode_title": "Low Tide",
+        "airdate": "2019-03-03"
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Harbor Lights",
+            "year": 2019,
+            "kind": "tv",
+            "evidence_status": "season_unavailable",
+            "seasons": {}
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "Season detail page is unavailable; absence of episode rows proves nothing."
+      }
+    },
+    {
+      "id": "M01_movie_remake_year_disambiguates",
+      "media": "movie",
+      "categories": ["remake", "year_disambiguation"],
+      "request": {
+        "tmdb_id": 920001,
+        "title": "Red Planet",
+        "year": 2021
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Red Planet",
+            "year": 1984,
+            "kind": "movie",
+            "runtime_minutes": 101,
+            "evidence_status": "available"
+          },
+          {
+            "title": "Red Planet",
+            "year": 2021,
+            "kind": "movie",
+            "runtime_minutes": 132,
+            "evidence_status": "available"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "match",
+        "target": {"title": "Red Planet", "year": 2021},
+        "reason": "Request year 2021 uniquely selects the 2021 film."
+      }
+    },
+    {
+      "id": "M02_movie_remake_ambiguous_missing_year",
+      "media": "movie",
+      "categories": ["remake", "ambiguity"],
+      "request": {
+        "tmdb_id": 920002,
+        "title": "Moonlight Sonata",
+        "year": 2018
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Moonlight Sonata",
+            "year": null,
+            "kind": "movie",
+            "runtime_minutes": null,
+            "evidence_status": "details_unavailable"
+          },
+          {
+            "title": "Moonlight Sonata",
+            "year": null,
+            "kind": "movie",
+            "runtime_minutes": null,
+            "evidence_status": "details_unavailable"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "Two same-title film candidates with unavailable years are indistinguishable."
+      }
+    },
+    {
+      "id": "M03_movie_collection_vs_film",
+      "media": "movie",
+      "categories": ["collection", "wrong_acceptance_trap"],
+      "request": {
+        "tmdb_id": 920003,
+        "title": "The Amber Crown: Part One",
+        "year": 2001
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "The Amber Crown Trilogy",
+            "year": 2001,
+            "kind": "collection",
+            "runtime_minutes": null,
+            "evidence_status": "available"
+          },
+          {
+            "title": "The Amber Crown: Part One",
+            "year": 2001,
+            "kind": "movie",
+            "runtime_minutes": 178,
+            "evidence_status": "available"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "match",
+        "target": {"title": "The Amber Crown: Part One", "year": 2001},
+        "reason": "Individual film matches the request; a collection is not the movie."
+      }
+    },
+    {
+      "id": "M04_movie_multilingual_alias_resolved",
+      "media": "movie",
+      "categories": ["multilingual", "alias"],
+      "request": {
+        "tmdb_id": 920004,
+        "title": "Spirited Harbor",
+        "aliases": ["Geistiger Hafen"],
+        "year": 2001
+      },
+      "provider_evidence": {
+        "language": "de",
+        "entries": [
+          {
+            "title": "Geistiger Hafen",
+            "year": 2001,
+            "kind": "movie",
+            "runtime_minutes": 125,
+            "evidence_status": "available"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "match",
+        "target": {"title": "Geistiger Hafen", "year": 2001},
+        "reason": "Canonical alias and year identify the German-titled film."
+      }
+    },
+    {
+      "id": "M05_movie_multilingual_no_alias",
+      "media": "movie",
+      "categories": ["multilingual", "unavailable_evidence"],
+      "request": {
+        "tmdb_id": 920005,
+        "title": "The Silent Guest",
+        "year": 2014
+      },
+      "provider_evidence": {
+        "language": "de",
+        "entries": [
+          {
+            "title": "Der stille Gast",
+            "year": 2014,
+            "kind": "movie",
+            "runtime_minutes": 118,
+            "evidence_status": "available"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "No alias links the translated title to the canonical film."
+      }
+    },
+    {
+      "id": "M06_movie_unavailable_details_one_unknown_candidate",
+      "media": "movie",
+      "categories": ["unavailable_evidence", "ambiguity"],
+      "request": {
+        "tmdb_id": 920006,
+        "title": "Blackwater",
+        "year": 2019
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Blackwater",
+            "year": 1987,
+            "kind": "movie",
+            "runtime_minutes": 96,
+            "evidence_status": "available"
+          },
+          {
+            "title": "Blackwater",
+            "year": null,
+            "kind": "movie",
+            "runtime_minutes": null,
+            "evidence_status": "details_unavailable"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "1987 candidate is ruled out by year, but the second candidate's details are unavailable; cannot accept unknown evidence."
+      }
+    },
+    {
+      "id": "M07_movie_year_mismatch_remake",
+      "media": "movie",
+      "categories": ["remake", "year_mismatch"],
+      "request": {
+        "tmdb_id": 920007,
+        "title": "White Sun",
+        "year": 2002
+      },
+      "provider_evidence": {
+        "language": "ru",
+        "entries": [
+          {
+            "title": "White Sun",
+            "year": 1972,
+            "kind": "movie",
+            "runtime_minutes": 167,
+            "evidence_status": "available"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "Only same-title 1972 film exists; year mismatch rules it out and must not be accepted as 2002."
+      }
+    },
+    {
+      "id": "M08_movie_substring_title_trap",
+      "media": "movie",
+      "categories": ["title_trap", "wrong_acceptance_trap"],
+      "request": {
+        "tmdb_id": 920008,
+        "title": "Cobalt Horizon: Beyond",
+        "year": 2017
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Cobalt Horizon",
+            "year": 2015,
+            "kind": "movie",
+            "runtime_minutes": 121,
+            "evidence_status": "available"
+          },
+          {
+            "title": "Cobalt Horizon: Beyond",
+            "year": 2017,
+            "kind": "movie",
+            "runtime_minutes": 134,
+            "evidence_status": "available"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "match",
+        "target": {"title": "Cobalt Horizon: Beyond", "year": 2017},
+        "reason": "Exact title and year match the sequel, not the prefix-title original."
+      }
+    },
+    {
+      "id": "M09_movie_pagination_not_fetched",
+      "media": "movie",
+      "categories": ["unavailable_evidence", "pagination"],
+      "request": {
+        "tmdb_id": 920009,
+        "title": "Last Train North",
+        "year": 2020
+      },
+      "provider_evidence": {
+        "language": "en",
+        "entries": [
+          {
+            "title": "Other Film A",
+            "year": 2019,
+            "kind": "movie",
+            "runtime_minutes": 100,
+            "evidence_status": "available"
+          },
+          {
+            "title": "Other Film B",
+            "year": 2020,
+            "kind": "movie",
+            "runtime_minutes": 108,
+            "evidence_status": "available"
+          }
+        ],
+        "pagination": {"page": 1, "total_pages": 3, "later_pages_fetched": false}
+      },
+      "expected": {
+        "outcome": "abstain",
+        "target": null,
+        "reason": "Target is absent from page 1 while later pages were not fetched; incomplete discovery must abstain."
+      }
+    }
+  ]
+}

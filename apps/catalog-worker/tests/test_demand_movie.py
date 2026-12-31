@@ -75,9 +75,11 @@ def detail_page(provider, path):
 
 
 @pytest.mark.parametrize("provider", ["megakino", "filmo.to"])
-@pytest.mark.parametrize("outage", [False, True])
+@pytest.mark.parametrize(
+    "outage,profile", [(False, None), (True, None), (True, "balanced")]
+)
 def test_demand_movie_cold_tmdb_lookup_enriches_and_publishes(
-    tmp_path, provider, outage
+    tmp_path, provider, outage, profile
 ):
     now = int(time.time())
     path = PATHS[provider]
@@ -91,6 +93,7 @@ def test_demand_movie_cold_tmdb_lookup_enriches_and_publishes(
                 "state_dir": str(tmp_path / "state"),
                 "output_dir": str(tmp_path / "read"),
                 "source_id": "demand-movie",
+                **({"indexing_profile": profile} if profile else {}),
             }
         )
     )
@@ -152,6 +155,21 @@ def test_demand_movie_cold_tmdb_lookup_enriches_and_publishes(
                 "SELECT next_due FROM mapping_input WHERE failures=1"
             ).fetchone()[0]
             assert retry_at >= now + 300
+            if profile:
+                assert demand.status(tmp_path, key, int(time.time())) == "miss"
+                (diagnostic,) = demand.diagnostics(tmp_path, int(time.time()))
+                assert diagnostic.phase == "failed"
+                assert diagnostic.retry_at >= retry_at
+                assert (
+                    demand.submit(
+                        tmp_path,
+                        provider,
+                        query.parse({"t": "movie", "tmdbid": "123"}),
+                        int(time.time()),
+                    )
+                    is None
+                )
+                return
             assert demand.status(tmp_path, key, int(time.time())) == "expired"
             replacement = demand.submit(
                 tmp_path,
@@ -172,7 +190,6 @@ def test_demand_movie_cold_tmdb_lookup_enriches_and_publishes(
         assert calls == [
             ("/v1/movie/123", None),
             ("/v1/search", {"q": "Example Movie", "year": "2020"}),
-            ("/v1/movie/123", None),
         ]
         assert demand.status(tmp_path, key, int(time.time())) == "pending"
 

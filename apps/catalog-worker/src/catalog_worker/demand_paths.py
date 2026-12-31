@@ -84,7 +84,8 @@ def next_path(
 
     def due(path: str, expected: str) -> bool:
         work = state.db.execute(
-            """SELECT w.*, g.unknown_languages, p.generation AS signal_generation FROM work w
+            """SELECT w.*, g.unknown_languages, p.generation AS signal_generation,
+                      EXISTS(SELECT 1 FROM batch_observation b WHERE b.path=w.path) AS batch FROM work w
                LEFT JOIN observation_gap g USING(path)
                LEFT JOIN signal_pending p USING(path)
                WHERE w.title_id=? AND w.path=? AND w.kind=?""",
@@ -99,7 +100,9 @@ def next_path(
             if work["due"] < expires and _needs_refresh(work, cutoff):
                 raise AdmissionDeferred(work["due"] - now)
             return False
-        return _needs_refresh(work, cutoff)
+        # Changed or incomplete batch rows explicitly leave detail due, even
+        # when a recent successful observation predates the contradiction.
+        return bool(work["batch"]) or _needs_refresh(work, cutoff)
 
     if due(base, "title"):
         return base
@@ -147,6 +150,23 @@ def next_path(
             ).fetchone()
         ):
             roots = [native[0][0]]
+    if job.episode:
+        for root in roots:
+            label = "film" if root.endswith("/filme") else "episode"
+            episode = mapped or f"{root}/{label}-{job.episode}"
+            # Positive embedded rows are admitted by the same batch verifier
+            # as a season. A changed, failed or incomplete row stays due.
+            if state.db.execute(
+                """SELECT 1 FROM work w JOIN batch_observation b USING(path)
+                   JOIN entity e ON e.path=w.path AND e.title_id=w.title_id
+                   JOIN release r USING(entity_id)
+                   LEFT JOIN observation_gap g ON g.path=w.path
+                   WHERE w.title_id=? AND w.path=? AND w.checked_at>?
+                     AND w.failures=0 AND w.due>? AND coalesce(g.unknown_languages,0)=0
+                     AND w.fingerprint NOT LIKE 'unavailable:%' LIMIT 1""",
+                (title_id, episode, cutoff, now),
+            ).fetchone():
+                return None
     for root in roots:
         if due(root, "season"):
             return root
@@ -161,16 +181,18 @@ def next_path(
             # Restrict the primary-key range to this season. Never materialize
             # all episodes of a long series for a single search.
             for work in state.db.execute(
-                """SELECT w.*, g.unknown_languages, p.generation AS signal_generation FROM work w
+                """SELECT w.*, g.unknown_languages, p.generation AS signal_generation,
+                      EXISTS(SELECT 1 FROM batch_observation b WHERE b.path=w.path) AS batch FROM work w
                    LEFT JOIN observation_gap g USING(path)
                    LEFT JOIN signal_pending p USING(path)
                    WHERE w.title_id=? AND w.kind='episode'
                      AND w.path>=? AND w.path<? ORDER BY w.path""",
                 (title_id, root + "/", root + "0"),
             ):
-                if not _needs_refresh(work, cutoff) or not adapter(
-                    state.provider
-                ).EPISODE.fullmatch(work["path"]):
+                if (
+                    (work["due"] > now or not work["batch"])
+                    and not _needs_refresh(work, cutoff)
+                ) or not adapter(state.provider).EPISODE.fullmatch(work["path"]):
                     continue
                 if work["due"] <= now or deferred_descendant(work, now):
                     return work["path"]

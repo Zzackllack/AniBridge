@@ -11,6 +11,51 @@ from catalog_core.query_client import Client, Unavailable
 from . import query_demand
 from .query_local import Search, collector_categories, filmo_audio_languages
 
+# Cancelled provider searches keep their request-owned SQLite directory alive
+# until their worker thread exits. The helper returns without awaiting them, so
+# the registry owns the references and drains them during API shutdown.
+_DETACHED: set[asyncio.Task] = set()
+
+
+def _consume(task: asyncio.Task) -> None:
+    if task.cancelled():
+        return
+    try:
+        task.exception()
+    except BaseException:  # noqa: BLE001 -- done-callback cleanup
+        pass
+
+
+def _settled(task: asyncio.Task) -> None:
+    _DETACHED.discard(task)
+    _consume(task)
+
+
+def _detach(task: asyncio.Task) -> None:
+    """Cancel a pending provider at most once and keep it referenced."""
+    if task.done():
+        _consume(task)
+        return
+    if not task.cancelling():
+        task.cancel()
+    _DETACHED.add(task)
+    task.add_done_callback(_settled)
+
+
+async def settle_pending() -> None:
+    """Finish detached provider cleanup before the event loop shuts down."""
+    while _DETACHED:
+        pending = tuple(_DETACHED)
+        # Shielding keeps a cancelled shutdown from cancelling provider tasks
+        # a second time; they stay tracked until their cleanup really finishes.
+        await asyncio.gather(
+            *(asyncio.shield(task) for task in pending), return_exceptions=True
+        )
+        done = {task for task in pending if task.done()}
+        _DETACHED.difference_update(done)
+        for task in done:
+            _consume(task)
+
 
 def _demand_candidate(parsed: query.Query) -> bool:
     """Only explicit first-page title or ID lookups may wake the collector."""
@@ -38,6 +83,37 @@ def _provider_searchable(search: Search, options: dict) -> bool:
         if allowed is not None and not allowed:
             return False
     return True
+
+
+async def _interactive_results(requests: list, deadline: float) -> list:
+    """Let every provider finish within the existing request budget.
+
+    Reserve the last 100 ms for cancellation and merging, otherwise the
+    outer timeout can discard healthy results along with a stalled sibling.
+    A cached or stale hit must not truncate another provider's search.
+    Pending providers are cancelled once and left to finish owned cleanup
+    after the response returns.
+    """
+    tasks = [asyncio.create_task(request) for request in requests]
+    try:
+        done, pending = await asyncio.wait(
+            tasks, timeout=max(0, deadline - time.monotonic() - 0.1)
+        )
+    except BaseException:
+        for task in tasks:
+            _detach(task)
+        raise
+    results = []
+    for task in tasks:
+        if task in pending:
+            _detach(task)
+            results.append(TimeoutError())
+        elif task in done:
+            try:
+                results.append(task.result())
+            except BaseException as exc:  # noqa: BLE001 -- merged as failure
+                results.append(exc)
+    return results
 
 
 class ProviderSearch:
@@ -72,12 +148,17 @@ class ProviderSearch:
         ]
         self.active = 0
 
+    async def close(self) -> None:
+        await settle_pending()
+
     async def _aggregate(
         self,
         searches: list[Search],
         parsed: query.Query,
         params: dict[str, str],
         options: dict,
+        *,
+        deadline: float | None = None,
     ) -> tuple[list[dict], int, dict[str, str]]:
         if len(searches) == 1:
             # With no merge, the worker can seek directly to recent offsets.
@@ -92,10 +173,13 @@ class ProviderSearch:
         rows, total, headers, failed = [], 0, {}, []
         # Start bounded searches together so one provider cannot consume
         # the entire deadline before a healthy sibling has been queried.
-        results = await asyncio.gather(
-            *(search.search(params, _window=window, **options) for search in searches),
-            return_exceptions=True,
-        )
+        requests = [
+            search.search(params, _window=window, **options) for search in searches
+        ]
+        if deadline is not None and requests:
+            results = await _interactive_results(requests, deadline)
+        else:
+            results = await asyncio.gather(*requests, return_exceptions=True)
         stale_age = None
         age_header = "X-AniBridge-Catalog-Age"
         for search, result in zip(searches, results, strict=True):
@@ -149,7 +233,9 @@ class ProviderSearch:
         deadline = started + query_demand.TOTAL_BUDGET_S
         try:
             async with asyncio.timeout(max(0, deadline - time.monotonic())):
-                initial = await self._aggregate(searches, parsed, params, options)
+                initial = await self._aggregate(
+                    searches, parsed, params, options, deadline=deadline
+                )
         except Unavailable as exc:
             # An empty installation has no read pointer yet. Never turn
             # throttling, bad credentials or a busy reader into a crawl.
@@ -182,7 +268,7 @@ class ProviderSearch:
                             self.client.invalidate(provider)
                         try:
                             result = await self._aggregate(
-                                searches, parsed, params, options
+                                searches, parsed, params, options, deadline=deadline
                             )
                         except Unavailable:
                             continue

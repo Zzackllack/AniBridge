@@ -117,6 +117,10 @@ class Enricher:
         self.sources, self.fetcher, self.clock = sources, fetcher, clock
         self.policy = policy or LEGACY
         self.sessions = {}
+        # A bare-ID hint and a later independent candidate check often need
+        # the same official descriptor. Keep only raw, short-lived responses
+        # so each consumer parses its own copy and validates identity as usual.
+        self.hint_bodies: dict[tuple[str, str], tuple[float, bytes]] = {}
         # Shared by all provider titles using this source. Per-title retry clocks
         # alone let the next queued title immediately hit a throttled origin.
         self.cooldowns = SourceCooldowns(cooldown_file)
@@ -156,6 +160,26 @@ class Enricher:
         self.states = list(states or [])
         self.current_state = None
         self.last_work = "idle"
+        self.retry_after = 0
+
+    def budget_retry(self, now: float) -> int:
+        # A complete lookup needs four slots. Count durable starts across the
+        # shared sources after a restart as well as this process's starts.
+        recent = sorted(
+            at
+            for state in self.states
+            for (at,) in state.db.execute(
+                "SELECT at FROM canonical_request_start WHERE at>? ORDER BY at DESC LIMIT ?",
+                (now - 60, self.requests_per_minute),
+            )
+        )
+        remaining = self.requests_per_minute - 4
+        waits = [
+            starts[-remaining - 1] + 60 - now
+            for starts in (recent, self.starts)
+            if len(starts) > remaining
+        ]
+        return max(1, math.ceil(max(waits, default=1)))
 
     def request_count(self, now: float) -> int:
         while self.starts and self.starts[0] <= now - 60:
@@ -183,12 +207,25 @@ class Enricher:
                 )
 
     async def request(
-        self, path: str, query: dict | None = None, *, origin=ORIGIN, bearer=None
+        self,
+        path: str,
+        query: dict | None = None,
+        *,
+        origin=ORIGIN,
+        bearer=None,
+        remember_hint: bool = False,
     ) -> object:
         self.failure_phase = request_phase(path)
         remaining = self.cooldowns.delay(origin, self.clock())
         if remaining > 0:
             raise AdmissionDeferred(math.ceil(remaining))
+        key = (origin, path)
+        cacheable = query is None and bearer is None
+        if cacheable and key in self.hint_bodies:
+            expires, body = self.hint_bodies[key]
+            if expires > self.clock():
+                return loads(body, CANONICAL_BODY_BYTES)
+            del self.hint_bodies[key]
         self.admit_request()
         first_hop = True
 
@@ -224,7 +261,17 @@ class Enricher:
                 response.retry_after, reason=response.outcome, status=response.status
             )
         try:
-            return loads(response.body, CANONICAL_BODY_BYTES)
+            parsed = loads(response.body, CANONICAL_BODY_BYTES)
+            if remember_hint and cacheable:
+                while self.hint_bodies and (
+                    len(self.hint_bodies) >= 8
+                    or sum(len(body) for _, body in self.hint_bodies.values())
+                    + len(response.body)
+                    > CANONICAL_BODY_BYTES
+                ):
+                    del self.hint_bodies[next(iter(self.hint_bodies))]
+                self.hint_bodies[key] = (self.clock() + 30, response.body)
+            return parsed
         except (ValueError, UnicodeError) as exc:
             raise CanonicalUnavailable(
                 None, reason="invalid_json", status=response.status
@@ -399,6 +446,7 @@ class Enricher:
                 self.states.append(state)
             self.current_state = state
             self.last_work = "idle"
+            self.retry_after = 0
             self.last_failure = None
             self.failure_phase = "cache"
             origins = {}
@@ -416,6 +464,16 @@ class Enricher:
                 for kind, origin in origins.items()
                 if not self.cooldowns.delay(origin, self.clock())
             ]
+            if title_id is not None and len(kinds) < len(origins):
+                target = state.db.execute(
+                    "SELECT media_type FROM title WHERE title_id=?", (title_id,)
+                ).fetchone()
+                if target and target[0] in origins and target[0] not in kinds:
+                    self.retry_after = math.ceil(
+                        self.cooldowns.delay(origins[target[0]], self.clock())
+                    )
+                    self.last_work = "source_cooldown"
+                    return False
             if not kinds:
                 self.last_work = "source_cooldown" if origins else "idle"
                 return False
@@ -502,6 +560,7 @@ class Enricher:
             # whole lookup when our own budget is low; this isn't a source failure.
             request_now = self.clock()
             if self.request_count(request_now) > self.requests_per_minute - 4:
+                self.retry_after = self.budget_retry(request_now)
                 self.last_work = "admission_deferred"
                 return False
             outcome, mapped = "not_found", None
@@ -713,7 +772,8 @@ class Enricher:
                         raise _CacheWriteFailure(exc) from exc
                     recorded = True
                 failures = 0
-            except AdmissionDeferred:
+            except AdmissionDeferred as exc:
+                self.retry_after = exc.seconds
                 self.last_work = "admission_deferred"
                 return False
             except _CacheWriteFailure as exc:

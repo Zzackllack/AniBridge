@@ -4,9 +4,10 @@ import asyncio
 import json
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
-from catalog_core import demand, demand_channel, query
+from catalog_core import demand, demand_channel, identity, query
 from catalog_core.providers.transport import Fetch
 
 from catalog_worker import cli
@@ -14,7 +15,7 @@ from catalog_worker.aniworld import Link, Page
 from catalog_worker.canonical import Enricher
 from catalog_worker.collector import Collector, Ready
 from catalog_worker.config import load
-from catalog_worker.demand_runner import DemandRunner
+from catalog_worker.demand_runner import DemandRunner, Progress
 from catalog_worker.read_catalog import publish, read_pointer
 from catalog_worker.state import State
 
@@ -195,7 +196,94 @@ def test_stale_listing_refresh_does_not_shortcut_retry(tmp_path):
         with state.db:
             state.db.execute("UPDATE worker_meta SET next_listing=?", (now + 2000,))
         assert not runner.discovery_pending(now + 1100)
+        with state.db:
+            state.db.execute("INSERT INTO listing_page(path) VALUES('/page-2')")
+        assert runner.discovery_pending(now + 1100)
         assert state.meta()["next_listing"] == now + 2000
+    finally:
+        state.close()
+
+
+def test_staged_listing_rechecks_local_candidates_before_expiry(tmp_path, monkeypatch):
+    from catalog_worker import demand_runner
+    from catalog_worker.demand_identity import resolve_candidates
+
+    config, state, first = prepare(tmp_path)
+    now = int(time.time())
+    demand.expire(tmp_path, first)
+    with state.db:
+        state.db.execute("INSERT INTO listing_page(path) VALUES('/page-2')")
+        state.db.execute(
+            "UPDATE worker_meta SET next_listing=?, blocked_until=0", (now + 300,)
+        )
+    other = "/anime/stream/another"
+    key = demand.submit(
+        tmp_path,
+        SITE,
+        query.parse({"t": "tvsearch", "q": "Another", "season": "1", "ep": "1"}),
+        now,
+    )
+    assert key
+    clock = [now]
+    monkeypatch.setattr(
+        demand_runner,
+        "time",
+        SimpleNamespace(time=lambda: clock[0], monotonic=time.monotonic),
+    )
+    collector = Collector(config, state, fetcher=object())
+    runner = DemandRunner(
+        tmp_path, collector, Enricher(config.canonical_sources), asyncio.Event()
+    )
+    try:
+        asyncio.run(runner.step())
+        assert runner.progress[key].resume_at == now + 1
+        assert state.meta()["next_listing"] == now + 300
+        assert state.meta()["blocked_until"] == 0
+
+        clock[0] = now + 2
+        with state.db:
+            state.discover(Link(other, "Another"), clock[0])
+        job = demand.pending(tmp_path, SITE, clock[0])[0]
+        assert resolve_candidates(state, job) == {identity.title_id(SITE, other)}
+
+        clock[0] = now + 3
+        asyncio.run(runner.step())
+        assert collector.priority_path == other
+        assert state.meta()["next_listing"] == now + 300
+        assert state.meta()["blocked_until"] == 0
+        assert not state.db.execute("SELECT 1 FROM request_start").fetchone()
+        assert demand.status(tmp_path, key, clock[0]) == "pending"
+    finally:
+        state.close()
+
+
+def test_remapped_episode_waits_for_provider_cooldown(tmp_path, monkeypatch):
+    from catalog_worker import demand_runner
+
+    config, state, key = prepare(tmp_path)
+    now = int(time.time())
+    calls = iter((None, EPISODE))
+    monkeypatch.setattr(demand_runner, "next_path", lambda *args, **kwargs: next(calls))
+    collector = Collector(config, state, fetcher=object())
+    enricher = Enricher(config.canonical_sources)
+
+    async def fake_tick(state, now, *, title_id=None):
+        enricher.last_work = "unchanged"
+        enricher.retry_after = 0
+        return True
+
+    monkeypatch.setattr(enricher, "tick", fake_tick)
+    runner = DemandRunner(tmp_path, collector, enricher, asyncio.Event())
+    tid = identity.title_id(SITE, TITLE)
+    progress = Progress(title_id=tid)
+    runner.progress[key] = progress
+    with state.db:
+        state.db.execute("UPDATE worker_meta SET blocked_until=?", (now + 60,))
+    try:
+        asyncio.run(runner.step())
+        assert collector.priority_path is None
+        assert progress.paths == set()
+        assert progress.resume_at >= now + 60
     finally:
         state.close()
 
@@ -294,11 +382,95 @@ def test_restart_after_publication_before_first_journal_read(tmp_path):
         asyncio.run(runner.step())
         assert demand.status(tmp_path, key, now + 5) == "pending"
         assert not demand_channel.hint(tmp_path, SITE)
+        assert runner.progress[key].resume_at > now
+        runner.progress[key].resume_at = 0
         with state.db:
             state.db.execute("UPDATE publication_meta SET receipt=?", (new_receipt,))
         asyncio.run(runner.step())
         assert demand.status(tmp_path, key, now + 5) == "published"
         assert demand_channel.hint(tmp_path, SITE) == new["revision"] == 2
         assert not runner.wakeup.is_set()
+    finally:
+        state.close()
+
+
+def test_title_batch_skips_duplicate_requests_and_reader_must_open(tmp_path):
+    from catalog_core.providers.aniworld import EpisodeRow
+    from catalog_worker.read_catalog import database_file
+
+    config, state, key = prepare(tmp_path)
+    collector = Collector(config, state, fetcher=object())
+    runner = DemandRunner(
+        tmp_path, collector, Enricher(config.canonical_sources), asyncio.Event()
+    )
+    now = int(time.time())
+
+    async def scenario():
+        await runner.step()
+        plan = collector.prepare()
+        assert plan.path == TITLE
+        page = Page(
+            (Link(SEASON, "Season"), Link(EPISODE, "One")),
+            (),
+            0,
+            "Example",
+            episodes=(EpisodeRow(EPISODE, "One", languages=("de-dub",)),),
+        )
+        collector.apply(Ready(plan, page))
+        await runner.step()
+        assert collector.priority_path is None
+        assert state.db.execute("SELECT count(*) FROM release").fetchone()[0] == 1
+        assert not state.db.execute("SELECT 1 FROM season_batch_checkpoint").fetchone()
+        pointer = publish(config, state, now)
+        database_file(config.output_dir, pointer).unlink()
+        second = demand.submit(
+            tmp_path,
+            SITE,
+            query.parse(
+                {"t": "tvsearch", "q": "Unknown Show", "season": "1", "ep": "2"}
+            ),
+            now,
+        )
+        await runner.step()
+        assert demand.status(tmp_path, second, now) == "miss"
+        assert any(
+            row.phase == "publication_failed"
+            for row in demand.diagnostics(tmp_path, now)
+        )
+        assert demand.status(tmp_path, key, now) == "pending"
+        assert not demand_channel.hint(tmp_path, SITE)
+        runner.progress[key].resume_at = 0
+        repaired = publish(config, state, now + 1)
+        await runner.step()
+        assert demand.status(tmp_path, key, now) == "published"
+        assert demand_channel.hint(tmp_path, SITE) == repaired["revision"]
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        state.close()
+
+
+def test_resolved_demand_honors_full_canonical_cooldown(tmp_path):
+    from catalog_worker.canonical import ORIGIN, RADARR_ORIGIN
+
+    config, state, key = prepare(tmp_path)
+    now = int(time.time())
+    try:
+        enricher = Enricher({"tv": "skyhook", "movie": "radarr"}, clock=lambda: now)
+        enricher.cooldowns.pause(ORIGIN, 3600, now)
+        enricher.cooldowns.pause(RADARR_ORIGIN, 3600, now)
+        runner = DemandRunner(
+            tmp_path,
+            Collector(config, state, fetcher=object()),
+            enricher,
+            asyncio.Event(),
+        )
+        with state.db:
+            state.db.execute("UPDATE work SET checked_at=?,due=?", (now, now + 14400))
+        asyncio.run(runner.step())
+        assert runner.progress[key].resume_at >= now + 3600
+        (diagnostic,) = demand.diagnostics(tmp_path, now)
+        assert diagnostic.phase == "cooldown" and diagnostic.retry_at >= now + 3600
     finally:
         state.close()

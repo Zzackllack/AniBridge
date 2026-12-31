@@ -1,6 +1,7 @@
 """Provision a fresh household or validate an existing installation before startup."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -75,8 +76,12 @@ def regular(path: Path, *, private: bool = False) -> bool:
     return True
 
 
+def json_bytes(data: dict) -> bytes:
+    return (json.dumps(data, indent=2) + "\n").encode()
+
+
 def write_json(path: Path, data: dict) -> None:
-    atomic_write(path, (json.dumps(data, indent=2) + "\n").encode())
+    atomic_write(path, json_bytes(data))
 
 
 def check_storage(root: Path) -> None:
@@ -155,7 +160,16 @@ def provision(root: Path, mode: str) -> None:
         )
     ):
         raise ValueError("invalid credentials. Restore the private files from backup")
+    # A valid profile in worker.json could be a manual edit or a previously
+    # generated choice. Record the bytes we are about to generate so an
+    # interrupted receipt write remains recoverable before another settings
+    # change, while any other digest is still rejected as a manual edit.
+    receipt = config / "worker.sha256"
+    intent = config / "worker.intent"
+    recorded = receipt.read_bytes() if regular(receipt) else None
+    intent_digest = intent.read_bytes() if regular(intent) else None
     desired = worker_config(preferences, mode)
+    desired_bytes = json_bytes(desired)
     if not worker.exists() or json.loads(worker.read_bytes()) != desired:
         if worker.exists():
             # Settings and topology can change, but never silently overwrite
@@ -167,11 +181,24 @@ def provision(root: Path, mode: str) -> None:
                 raise ValueError(
                     "unrecognized worker.json. Restore the generated configuration"
                 )
-            if not generated_worker_config(previous, preferences):
+            current = hashlib.sha256(worker.read_bytes()).hexdigest().encode()
+            edited = (
+                recorded is not None
+                and current != recorded
+                and current != intent_digest
+            )
+            if edited or not generated_worker_config(previous, preferences):
                 raise ValueError(
                     "worker.json was edited. Restore it and edit settings.json instead"
                 )
+        atomic_write(intent, hashlib.sha256(desired_bytes).hexdigest().encode())
         write_json(worker, desired)
+    # A crash after replacing worker.json is safe: matching desired contents
+    # repair a missing or stale receipt without touching the worker file.
+    digest = hashlib.sha256(worker.read_bytes()).hexdigest().encode()
+    if digest != recorded:
+        atomic_write(receipt, digest)
+    intent.unlink(missing_ok=True)
     if not initialized:
         os.replace(pending, config / MARKER)
         fsync_directory(config)
