@@ -110,7 +110,16 @@ def _timestamp(value: str) -> float | None:
         return None
 
 
+def _succeeded(event: dict) -> bool:
+    return event.get("outcome", "ok") == "ok"
+
+
 def summarize_events(events: list[dict], start: float) -> dict:
+    events = [
+        event
+        for event in events
+        if not str(event.get("kind", "")).endswith("_start")
+    ]
     by_kind: dict[str, int] = {}
     by_provider: dict[str, int] = {}
     by_category: dict[str, int] = {}
@@ -136,7 +145,11 @@ def summarize_events(events: list[dict], start: float) -> dict:
 
 
 def phase_summary(events: list[dict], start: float, snapshot: dict) -> dict:
-    provider_events = [event for event in events if event.get("kind") == "provider"]
+    provider_events = [
+        event
+        for event in events
+        if event.get("kind") == "provider" and _succeeded(event)
+    ]
     listing_events = [
         event for event in provider_events if event.get("path") in LISTING_PATHS
     ]
@@ -162,7 +175,9 @@ def phase_summary(events: list[dict], start: float, snapshot: dict) -> dict:
         if _event_category(event) == "movie_detail"
     ]
     canonical_times = [
-        event["at"] - start for event in events if event.get("kind") == "canonical"
+        event["at"] - start
+        for event in events
+        if event.get("kind") == "canonical" and _succeeded(event)
     ]
     publication_events = []
     seen_publications = set()

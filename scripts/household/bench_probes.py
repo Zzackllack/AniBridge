@@ -93,6 +93,9 @@ class ProbeProcess:
         self.proc.stdin.write(PROBE_SOURCE)
         self.proc.stdin.close()
         self.lines: list[str] = []
+        self.requested: set[str] = set()
+        self.failures: set[str] = set()
+        self.result: dict | None = None
         self.queue: queue.Queue[str | None] = queue.Queue()
         threading.Thread(target=self._reader, daemon=True).start()
 
@@ -103,12 +106,34 @@ class ProbeProcess:
         finally:
             self.queue.put(None)
 
+    def _record_marker(self, line: str) -> None:
+        stripped = line.strip()
+        if stripped.startswith("PROBE_REQUEST "):
+            parts = stripped.split()
+            if len(parts) >= 2:
+                self.requested.add(parts[1])
+        elif stripped.startswith("PROBE_FAILURE "):
+            parts = stripped.split()
+            if len(parts) >= 2 and parts[1] not in self.requested:
+                self.failures.add(parts[1])
+
+    def _consume_terminal(self) -> bool:
+        try:
+            returncode = self.proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            return False
+        try:
+            self.result = parse_probe_output("".join(self.lines), returncode)
+        except RuntimeError:
+            return False
+        return True
+
     def wait_for_prefix_count(
         self, prefix: str, count: int, *, timeout: float
     ) -> list[str]:
         matches = []
         deadline = time.monotonic() + timeout
-        while len(matches) < count:
+        while len(self.requested | self.failures) < count:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 self.proc.kill()
@@ -123,6 +148,8 @@ class ProbeProcess:
                     f"timed out waiting for {count} {prefix.strip()} lines"
                 ) from None
             if line is None:
+                if self._consume_terminal():
+                    return matches
                 raise RuntimeError(
                     "probe exited before markers:\n" + "".join(self.lines)
                 )
@@ -130,9 +157,12 @@ class ProbeProcess:
             found = line.count(prefix)
             if found:
                 matches.extend([line.strip()] * found)
+            self._record_marker(line)
         return matches
 
     def finish(self, *, timeout: float = 60) -> dict:
+        if self.result is not None:
+            return self.result
         deadline = time.monotonic() + timeout
         while True:
             remaining = deadline - time.monotonic()
@@ -152,4 +182,5 @@ class ProbeProcess:
         except subprocess.TimeoutExpired:
             self.proc.kill()
             raise TimeoutError("probe did not exit") from None
-        return parse_probe_output("".join(self.lines), returncode)
+        self.result = parse_probe_output("".join(self.lines), returncode)
+        return self.result

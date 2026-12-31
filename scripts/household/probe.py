@@ -287,15 +287,19 @@ def single_request(case_name: str, *, announce: bool = False) -> dict:
         params["apikey"] = api_key
     started = time.time()
     client = HTTPConnection("127.0.0.1", 8000, timeout=25)
+    marker_printed = False
     try:
         client.request("GET", "/torznab/api?" + urlencode(params))
         if announce:
             # Emit only after the request has been written to the connection.
             _print_line(f"PROBE_REQUEST {case_name} {started:.6f}")
+            marker_printed = True
         response = client.getresponse()
         status = response.status
         body = response.read()
     except (HTTPException, OSError) as exc:
+        if announce and not marker_printed:
+            _print_line(f"PROBE_FAILURE {case_name} {started:.6f}")
         return _failed_request(case_name, started, time.time(), exc)
     finally:
         client.close()

@@ -439,7 +439,8 @@ def exercise_extended(
                 ["--mode", "concurrent", "--cases", "tv_example,movie"],
             )
             initial_probe.wait_for_prefix_count("PROBE_REQUEST ", 2, timeout=15)
-            wait_for_markers(control, GATE_MARKERS["listing"])
+            if initial_probe.result is None and not initial_probe.failures:
+                wait_for_markers(control, GATE_MARKERS["listing"])
             gates["listing"] = True
             timeline["listing_released_at"] = write_release(control, "listing")
             initial = initial_probe.finish(timeout=40)
@@ -473,7 +474,8 @@ def exercise_extended(
                 env, api, ["--mode", "request", "--case", "tv_known"]
             )
             known_probe.wait_for_prefix_count("PROBE_REQUEST ", 1, timeout=10)
-            wait_for_markers(control, GATE_MARKERS["title-known"])
+            if known_probe.result is None and not known_probe.failures:
+                wait_for_markers(control, GATE_MARKERS["title-known"])
             gates["title-known"] = True
             timeline["known_title_released_at"] = write_release(control, "title-known")
             known_result = known_probe.finish(timeout=35)
@@ -518,7 +520,8 @@ def exercise_extended(
             mapped_result = mapped_probe.finish(timeout=35)
             record("tv_mapped", "cold_initial", mapped_result)
             timeline["tv_mapped_initial_finished_at"] = time.time()
-            wait_for_markers(control, GATE_MARKERS["offers-mapped"])
+            if mapped_probe.result is None and not mapped_probe.failures:
+                wait_for_markers(control, GATE_MARKERS["offers-mapped"])
             gates["offers-mapped"] = True
             timeline["mapped_offers_released_at"] = write_release(
                 control, "offers-mapped"
@@ -556,19 +559,6 @@ def exercise_extended(
                         "error": "missing_warm_result",
                     }
                 record(case, "warm", result)
-            logs_after = compose(env, "logs", "--no-color")
-            events_after = parse_fixture_events(logs_after)
-            warm_new_events = []
-            for event in events_after:
-                started_at = event.get("started")
-                if not isinstance(started_at, (int, float)):
-                    started_at = event.get("at")
-                if (
-                    isinstance(started_at, (int, float))
-                    and warm_start <= started_at <= warm_end
-                ):
-                    warm_new_events.append(event)
-
             demand = run_probe(env, api, ["--mode", "demand"], timeout=20)
             snapshot = run_observe(env, collector, ["snapshot"], timeout=30)
             idle_start = time.time()
@@ -590,6 +580,13 @@ def exercise_extended(
 
         logs = compose(env, "logs", "--no-color")
         events = parse_fixture_events(logs)
+        warm_new_events = [
+            event
+            for event in events
+            if event.get("kind") in {"provider_start", "canonical_start"}
+            and isinstance(event.get("started"), (int, float))
+            and warm_start <= event["started"] <= warm_end
+        ]
         required = {"/animes", "/serien", "/movies", "/v1/movie/990001"}
         if not required <= {event.get("path") for event in events}:
             raise RuntimeError(
@@ -721,7 +718,11 @@ def exercise_extended(
             "disk_bytes": disk,
             "image_bytes": image_sizes,
             "image_revisions": image_revisions,
-            "fixture_requests": len(events),
+            "fixture_requests": sum(
+                1
+                for event in events
+                if event.get("kind") in {"provider", "canonical"}
+            ),
             "attempts": {
                 "tv": [
                     [attempt.get("status"), attempt.get("items")]

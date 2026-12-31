@@ -86,8 +86,34 @@ def _env_ms(name: str) -> float:
         return 0.0
 
 
-def _event(
+def _emit(record: dict) -> None:
+    print(PREFIX + json.dumps(record, sort_keys=True), flush=True)
+
+
+def _admission_event(
     kind: str, provider: str, path: str, query: dict | None, started: float
+) -> None:
+    record = {
+        "at": round(started, 3),
+        "started": round(started, 3),
+        "duration_ms": 0.0,
+        "kind": f"{kind}_start",
+        "provider": provider,
+        "path": path,
+    }
+    if query:
+        record["query"] = query
+    _emit(record)
+
+
+def _event(
+    kind: str,
+    provider: str,
+    path: str,
+    query: dict | None,
+    started: float,
+    *,
+    outcome: str = "ok",
 ) -> None:
     finished = time.time()
     record = {
@@ -97,10 +123,11 @@ def _event(
         "kind": kind,
         "provider": provider,
         "path": path,
+        "outcome": outcome,
     }
     if query:
         record["query"] = query
-    print(PREFIX + json.dumps(record, sort_keys=True), flush=True)
+    _emit(record)
 
 
 def _gate_tag(provider: str, path: str) -> str | None:
@@ -273,6 +300,8 @@ def provider_fetcher(provider: str):
         await options["before_request"]()
         started = time.time()
         query = options.get("query") or {}
+        _admission_event("provider", provider, path, query, started)
+        outcome = "error"
         try:
             tag = _gate_tag(provider, path)
             if tag:
@@ -291,10 +320,14 @@ def provider_fetcher(provider: str):
                 raise ValueError(
                     f"undeclared household fixture provider path: {provider} {path}"
                 )
+            outcome = "ok"
             return Fetch("ok", body)
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
         finally:
-            # Every admitted request emits once, including cancellation or failure.
-            _event("provider", provider, path, query, started)
+            # Every admitted request emits once with its terminal outcome.
+            _event("provider", provider, path, query, started, outcome=outcome)
 
     return fetch
 
@@ -343,6 +376,8 @@ def canonical_fetcher():
             if host == "api.radarr.video"
             else host
         )
+        _admission_event("canonical", provider_name, path, query, started)
+        outcome = "error"
         try:
             if host == "skyhook.sonarr.tv":
                 if path == "/v2/tvdb/search":
@@ -409,6 +444,7 @@ def canonical_fetcher():
                     await asyncio.sleep(
                         _env_ms("HOUSEHOLD_FIXTURE_CANONICAL_LATENCY_MS")
                     )
+                outcome = "ok"
                 return Fetch("ok", json.dumps(payload).encode())
             if host == "api.radarr.video":
                 if path == f"/v1/movie/{MOVIE_TMDB}":
@@ -425,10 +461,14 @@ def canonical_fetcher():
                     await asyncio.sleep(
                         _env_ms("HOUSEHOLD_FIXTURE_CANONICAL_LATENCY_MS")
                     )
+                outcome = "ok"
                 return Fetch("ok", json.dumps(payload).encode())
             raise ValueError(f"undeclared household fixture canonical origin: {origin}")
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
         finally:
-            _event("canonical", provider_name, path, query, started)
+            _event("canonical", provider_name, path, query, started, outcome=outcome)
 
     return fetch
 
