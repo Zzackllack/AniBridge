@@ -203,17 +203,14 @@ def movie_main(result: dict) -> None:
                 "importMode": "Move",
             },
         )
-        poll(
-            lambda: (
-                pilot_filmo.get_json(radarr, f"/command/{command['id']}")
-                if pilot_filmo.get_json(radarr, f"/command/{command['id']}")["status"]
-                in {"completed", "failed", "aborted"}
-                else None
-            ),
-            120,
-            1,
-            "Radarr import command timed out",
-        )
+
+        def command_done():
+            record = pilot_filmo.get_json(radarr, f"/command/{command['id']}")
+            if record["status"] in {"completed", "failed", "aborted"}:
+                return record
+            return None
+
+        poll(command_done, 120, 1, "Radarr import command timed out")
 
         def imported():
             current = pilot_filmo.get_json(radarr, f"/movie/{movie['id']}")

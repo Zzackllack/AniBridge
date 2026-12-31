@@ -143,7 +143,8 @@ def tv_main(result: dict) -> None:
             "aniworld.to", "/anime/stream/generated-client-fixture", "allow-tv-main", 4
         )
 
-        # A separate target is cold and queried through Prowlarr's forwarder.
+        # A separate target is cold and queried by the driver through Prowlarr's
+        # forwarder. Client release search below remains on the warmed target.
         cold_prowlarr_before = assert_cold(
             "aniworld.to",
             "/anime/stream/prowlarr-cold-show",
@@ -225,17 +226,14 @@ def tv_main(result: dict) -> None:
                 "importMode": "Move",
             },
         )
-        poll(
-            lambda: (
-                pilot_filmo.get_json(sonarr, f"/command/{command['id']}")
-                if pilot_filmo.get_json(sonarr, f"/command/{command['id']}")["status"]
-                in {"completed", "failed"}
-                else None
-            ),
-            90,
-            1,
-            "Sonarr import command timed out",
-        )
+
+        def command_done():
+            record = pilot_filmo.get_json(sonarr, f"/command/{command['id']}")
+            if record["status"] in {"completed", "failed"}:
+                return record
+            return None
+
+        poll(command_done, 90, 1, "Sonarr import command timed out")
 
         def imported():
             files = pilot_filmo.get_json(sonarr, "/episodefile", seriesId=series["id"])

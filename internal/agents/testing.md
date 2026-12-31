@@ -127,10 +127,13 @@ For cold AIO acceptance run `scripts/acceptance/household-aio-clients.sh IMAGE a
 with the local AIO image and pinned client images available. Each scenario
 uses a new project and removes only its disposable volumes on exit. The
 first-use case tests empty registration. TV and movie use a control release,
-separate cold direct and forwarded targets, one explicit generated grab,
-import, cleanup and restart. Only the tester reads client credentials. Sonarr
-and Radarr need public metadata access. The AIO fixture network is internal.
-Keep test drivers, fixtures and generated media out of the images.
+separate cold direct and forwarded targets queried by the test driver, one
+explicit generated release selection through the warmed client target, grab,
+import, cleanup and restart. A client-initiated cold release search is not
+covered by this evidence; add its own cold target before claiming that path.
+Only the tester reads client credentials. Sonarr and Radarr need public
+metadata access. The AIO fixture network is internal. Keep test drivers,
+fixtures and generated media out of the images.
 
 For comparable paced measurements pass `--cpuset 0,1 --memory-limit 2g`
 to each household benchmark. Record per-container limits, original misses,
