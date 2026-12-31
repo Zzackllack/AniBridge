@@ -153,7 +153,7 @@ def legacy_main() -> None:
         try:
             if get("/health")[0] == 200:
                 break
-        except OSError, HTTPException:
+        except (OSError, HTTPException):
             pass
         time.sleep(0.1)
     else:
@@ -290,7 +290,10 @@ def single_request(case_name: str, *, announce: bool = False) -> dict:
     ended = time.time()
     items = []
     if status == 200:
-        items = ET.fromstring(body).findall("./channel/item")
+        try:
+            items = ET.fromstring(body).findall("./channel/item")
+        except ET.ParseError as exc:
+            return _failed_request(case_name, started, ended, exc)
     providers = []
     languages = []
     signature = None
@@ -360,7 +363,7 @@ def wait_health() -> dict:
         try:
             if get("/health", timeout=1)[0] == 200:
                 return {"ready": time.time(), "started": started}
-        except OSError, HTTPException:
+        except (OSError, HTTPException):
             pass
         time.sleep(0.1)
     raise TimeoutError("API did not start")

@@ -409,7 +409,11 @@ def exercise_extended(
                             ["--mode", "request", "--case", case],
                             timeout=30,
                         )
-                    except subprocess.CalledProcessError:
+                    except (
+                        subprocess.CalledProcessError,
+                        subprocess.TimeoutExpired,
+                        RuntimeError,
+                    ):
                         retry_ended = time.time()
                         result = {
                             "case": case,
@@ -452,11 +456,17 @@ def exercise_extended(
                     }
                 record(case, "cold_initial", result)
             timeline["initial_completed_at"] = time.time()
+            initial_settled = {}
             for case in ("tv_example", "movie"):
-                if not case_data[case]["attempts"][-1].get("complete"):
-                    settle(case)
-                timeline[f"{case}_settled_at"] = time.time()
-            timeline["initial_settled_at"] = time.time()
+                settled = case_data[case]["attempts"][-1]
+                if not settled.get("complete"):
+                    settled = settle(case)
+                if settled and settled.get("complete"):
+                    settled_at = settled.get("ended", time.time())
+                    initial_settled[case] = settled_at
+                    timeline[f"{case}_settled_at"] = settled_at
+            if len(initial_settled) == 2:
+                timeline["initial_settled_at"] = max(initial_settled.values())
 
             # 2. Known title from the listing whose details are still held.
             known_probe = ProbeProcess(
@@ -472,8 +482,11 @@ def exercise_extended(
             )
             record("tv_known", "cold_initial", known_result)
             if not known_result.get("complete"):
-                settle("tv_known")
-            timeline["tv_known_settled_at"] = time.time()
+                known_result = settle("tv_known") or known_result
+            if known_result.get("complete"):
+                timeline["tv_known_settled_at"] = known_result.get(
+                    "ended", time.time()
+                )
 
             # 3. Mapped title with offers still held.
             mapping = run_observe(
@@ -511,8 +524,11 @@ def exercise_extended(
                 control, "offers-mapped"
             )
             if not mapped_result.get("complete"):
-                settle("tv_mapped")
-            timeline["tv_mapped_settled_at"] = time.time()
+                mapped_result = settle("tv_mapped") or mapped_result
+            if mapped_result.get("complete"):
+                timeline["tv_mapped_settled_at"] = mapped_result.get(
+                    "ended", time.time()
+                )
 
             # 4. Warm hits and no upstream churn during them.
             warm_start = time.time()
