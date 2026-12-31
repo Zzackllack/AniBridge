@@ -107,7 +107,19 @@ def search(params: dict, *, expected: int = 1, retry: bool = True) -> dict:
     while True:
         status, body = get("/torznab/api?" + urlencode(params))
         assert status in {200, 429, 503}, status
-        items = ET.fromstring(body).findall("./channel/item") if status == 200 else []
+        if status == 200:
+            try:
+                items = ET.fromstring(body).findall("./channel/item")
+            except ET.ParseError as exc:
+                attempts.append([status, 0])
+                if not retry or time.time() - start >= 60:
+                    raise TimeoutError(
+                        f"malformed Torznab response after {attempts}: {exc}"
+                    ) from exc
+                time.sleep(0.5)
+                continue
+        else:
+            items = []
         attempts.append([status, len(items)])
         if len(items) >= expected:
             break
