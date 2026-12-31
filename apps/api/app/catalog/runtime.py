@@ -161,6 +161,8 @@ class Runtime:
                 task.cancel()
             await asyncio.gather(*self.tasks, return_exceptions=True)
             try:
+                if self.search is not None:
+                    await self.search.close()
                 await self.playback.close()
                 if self.metadata is not None:
                     await self.metadata.close()

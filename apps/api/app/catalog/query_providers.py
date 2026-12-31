@@ -11,6 +11,46 @@ from catalog_core.query_client import Client, Unavailable
 from . import query_demand
 from .query_local import Search, collector_categories, filmo_audio_languages
 
+# Cancelled provider searches keep their request-owned SQLite directory alive
+# until their worker thread exits. The helper returns without awaiting them, so
+# the registry owns the references and drains them during API shutdown.
+_DETACHED: set[asyncio.Task] = set()
+
+
+def _consume(task: asyncio.Task) -> None:
+    if task.cancelled():
+        return
+    try:
+        task.exception()
+    except BaseException:  # noqa: BLE001 -- done-callback cleanup
+        pass
+
+
+def _settled(task: asyncio.Task) -> None:
+    _DETACHED.discard(task)
+    _consume(task)
+
+
+def _detach(task: asyncio.Task) -> None:
+    """Cancel a pending provider at most once and keep it referenced."""
+    if task.done():
+        _consume(task)
+        return
+    if not task.cancelling():
+        task.cancel()
+    _DETACHED.add(task)
+    task.add_done_callback(_settled)
+
+
+async def settle_pending() -> None:
+    """Finish detached provider cleanup before the event loop shuts down."""
+    while _DETACHED:
+        pending = tuple(_DETACHED)
+        _DETACHED.difference_update(pending)
+        await asyncio.gather(*pending, return_exceptions=True)
+        for task in pending:
+            _consume(task)
+
 
 def _demand_candidate(parsed: query.Query) -> bool:
     """Only explicit first-page title or ID lookups may wake the collector."""
@@ -46,21 +86,29 @@ async def _interactive_results(requests: list, deadline: float) -> list:
     Reserve the last 100 ms for cancellation and merging, otherwise the
     outer timeout can discard healthy results along with a stalled sibling.
     A cached or stale hit must not truncate another provider's search.
+    Pending providers are cancelled once and left to finish owned cleanup
+    after the response returns.
     """
     tasks = [asyncio.create_task(request) for request in requests]
-    pending = set(tasks)
     try:
-        _, pending = await asyncio.wait(
+        done, pending = await asyncio.wait(
             tasks, timeout=max(0, deadline - time.monotonic() - 0.1)
         )
-    finally:
-        for task in pending:
-            task.cancel()
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-    return [
-        TimeoutError() if task in pending else result
-        for task, result in zip(tasks, results, strict=True)
-    ]
+    except BaseException:
+        for task in tasks:
+            _detach(task)
+        raise
+    results = []
+    for task in tasks:
+        if task in pending:
+            _detach(task)
+            results.append(TimeoutError())
+        elif task in done:
+            try:
+                results.append(task.result())
+            except BaseException as exc:  # noqa: BLE001 -- merged as failure
+                results.append(exc)
+    return results
 
 
 class ProviderSearch:
@@ -94,6 +142,9 @@ class ProviderSearch:
             for provider in providers
         ]
         self.active = 0
+
+    async def close(self) -> None:
+        await settle_pending()
 
     async def _aggregate(
         self,

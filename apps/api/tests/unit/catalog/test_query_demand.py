@@ -622,3 +622,119 @@ def test_fast_hit_preserves_a_healthy_slower_sibling(tmp_path, stale):
     )
     assert rows == [row(), row("s.to", "r2")] and total == 2
     assert "X-AniBridge-Catalog-Unavailable" not in merged
+
+
+def test_slow_projection_outliving_deadline_keeps_sibling_hit_and_directory(
+    tmp_path, monkeypatch
+):
+    from app.catalog import query_local
+
+    monkeypatch.setattr(query_demand, "TOTAL_BUDGET_S", 0.75)
+    started = threading.Event()
+    release = threading.Event()
+    observed = {"cancellations": 0}
+    queue = FakeQueue(status=lambda *args: "published")
+    monkeypatch.setattr(query_demand, "demand", queue)
+
+    def blocking_materialize(filename, batches):
+        observed["path"] = filename
+        filename.write_bytes(b"owned")
+        started.set()
+        try:
+            if not release.wait(timeout=5):
+                raise TimeoutError("test did not release the database thread")
+            observed["exists_at_thread_exit"] = filename.exists()
+            return {"provider": "s.to"}
+        finally:
+            observed["finished"] = True
+
+    monkeypatch.setattr(query_local, "materialize", blocking_materialize)
+
+    async def slow_projection():
+        real = query_local.Search(
+            FakeClient(), tmp_path / "private.sqlite", tmp_path, "s.to"
+        )
+        try:
+            await real.project(
+                [],
+                query.parse({"t": "tvsearch", "q": "Example"}),
+                [],
+                now=NOW,
+                modes=("download",),
+                languages=None,
+                anime_category=5070,
+                movie_category=2000,
+            )
+        except asyncio.CancelledError:
+            observed["cancellations"] += 1
+            raise
+
+    search, _ = make_search(
+        tmp_path,
+        ProviderStub("aniworld.to", ([], 0, {}), ([row()], 1, {})),
+        ProviderStub("s.to", ([], 0, {}), slow_projection),
+    )
+
+    async def run():
+        try:
+            task = asyncio.create_task(
+                search.search({"t": "tvsearch", "q": "Example"}, now=NOW)
+            )
+            assert await asyncio.to_thread(started.wait, 1.0), (
+                "projection did not start"
+            )
+            rows, total, headers = await asyncio.wait_for(task, timeout=2)
+            assert rows == [row()] and total == 1
+            assert headers["X-AniBridge-Catalog-Partial"] == "true"
+            assert headers["X-AniBridge-Catalog-Unavailable"] == "s.to"
+            path = observed["path"]
+            assert path.exists(), "query directory vanished while its thread still ran"
+            assert search.waiters == 0
+            release.set()
+            await asyncio.wait_for(search.close(), timeout=2)
+        finally:
+            release.set()
+
+    asyncio.run(run())
+    assert observed["cancellations"] == 1
+    assert observed["exists_at_thread_exit"] is True
+    assert not observed["path"].exists()
+
+
+def test_outer_cancellation_cancels_pending_providers_once(tmp_path):
+    ready = asyncio.Event()
+    cancelled = []
+    started = []
+
+    def stalled(provider):
+        async def run():
+            started.append(provider)
+            if len(started) == 2:
+                ready.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.append(provider)
+                raise
+
+        return run
+
+    search, _ = make_search(
+        tmp_path,
+        ProviderStub("aniworld.to", stalled("aniworld.to")),
+        ProviderStub("s.to", stalled("s.to")),
+    )
+
+    async def run():
+        task = asyncio.create_task(
+            search.search({"t": "tvsearch", "q": "Example"}, now=NOW)
+        )
+        await asyncio.wait_for(ready.wait(), timeout=1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.wait_for(search.close(), timeout=1)
+        assert search.active == 0 and search.waiters == 0
+
+    asyncio.run(run())
+    assert sorted(cancelled) == ["aniworld.to", "s.to"]
