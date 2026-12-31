@@ -4,9 +4,10 @@ import asyncio
 import json
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
-from catalog_core import demand, demand_channel, query
+from catalog_core import demand, demand_channel, identity, query
 from catalog_core.providers.transport import Fetch
 
 from catalog_worker import cli
@@ -203,6 +204,59 @@ def test_stale_listing_refresh_does_not_shortcut_retry(tmp_path):
         state.close()
 
 
+def test_staged_listing_rechecks_local_candidates_before_expiry(tmp_path, monkeypatch):
+    from catalog_worker import demand_runner
+    from catalog_worker.demand_identity import resolve_candidates
+
+    config, state, first = prepare(tmp_path)
+    now = int(time.time())
+    demand.expire(tmp_path, first)
+    with state.db:
+        state.db.execute("INSERT INTO listing_page(path) VALUES('/page-2')")
+        state.db.execute(
+            "UPDATE worker_meta SET next_listing=?, blocked_until=0", (now + 300,)
+        )
+    other = "/anime/stream/another"
+    key = demand.submit(
+        tmp_path,
+        SITE,
+        query.parse({"t": "tvsearch", "q": "Another", "season": "1", "ep": "1"}),
+        now,
+    )
+    assert key
+    clock = [now]
+    monkeypatch.setattr(
+        demand_runner,
+        "time",
+        SimpleNamespace(time=lambda: clock[0], monotonic=time.monotonic),
+    )
+    collector = Collector(config, state, fetcher=object())
+    runner = DemandRunner(
+        tmp_path, collector, Enricher(config.canonical_sources), asyncio.Event()
+    )
+    try:
+        asyncio.run(runner.step())
+        assert runner.progress[key].resume_at == now + 1
+        assert state.meta()["next_listing"] == now + 300
+        assert state.meta()["blocked_until"] == 0
+
+        clock[0] = now + 2
+        with state.db:
+            state.discover(Link(other, "Another"), clock[0])
+        job = demand.pending(tmp_path, SITE, clock[0])[0]
+        assert resolve_candidates(state, job) == {identity.title_id(SITE, other)}
+
+        clock[0] = now + 3
+        asyncio.run(runner.step())
+        assert collector.priority_path == other
+        assert state.meta()["next_listing"] == now + 300
+        assert state.meta()["blocked_until"] == 0
+        assert not state.db.execute("SELECT 1 FROM request_start").fetchone()
+        assert demand.status(tmp_path, key, clock[0]) == "pending"
+    finally:
+        state.close()
+
+
 def test_same_second_unrelated_publication_cannot_acknowledge_miss(tmp_path):
     config, state, key = prepare(tmp_path)
     runner = DemandRunner(
@@ -367,13 +421,14 @@ def test_title_batch_skips_duplicate_requests_and_reader_must_open(tmp_path):
 
 
 def test_resolved_demand_honors_full_canonical_cooldown(tmp_path):
-    from catalog_worker.canonical import ORIGIN
+    from catalog_worker.canonical import ORIGIN, RADARR_ORIGIN
 
     config, state, key = prepare(tmp_path)
     now = int(time.time())
     try:
         enricher = Enricher({"tv": "skyhook", "movie": "radarr"}, clock=lambda: now)
         enricher.cooldowns.pause(ORIGIN, 3600, now)
+        enricher.cooldowns.pause(RADARR_ORIGIN, 3600, now)
         runner = DemandRunner(
             tmp_path,
             Collector(config, state, fetcher=object()),

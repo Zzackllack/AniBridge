@@ -20,6 +20,8 @@ from .publication_base import receipt
 from .query_reader import execute
 from .read_catalog import provider_root, read_pointer
 
+LOCAL_RECHECK_S = 1
+
 
 @dataclass
 class Progress:
@@ -122,7 +124,7 @@ class DemandRunner:
                 if not progress.publication_failures
                 else "publication_failed"
             )
-        except (OSError, sqlite3.Error, ValueError, TimeoutError):
+        except OSError, sqlite3.Error, ValueError, TimeoutError:
             phase = "publication_failed"
         progress.resume_at = now + 2 ** min(4, progress.publication_failures)
         progress.publication_failures += 1
@@ -217,7 +219,17 @@ class DemandRunner:
                 if (job.text or progress.names) and self.discovery_pending(now):
                     meta = state.meta()
                     retry = max(meta["blocked_until"], meta["next_listing"])
-                    progress.resume_at = max(now + 1, retry)
+                    # A staged listing can publish new local titles long before
+                    # next_listing. Recheck candidates locally on a bounded
+                    # cadence without moving either provider admission clock.
+                    staged = state.db.execute(
+                        "SELECT 1 FROM listing_page LIMIT 1"
+                    ).fetchone()
+                    progress.resume_at = (
+                        min(retry, now + LOCAL_RECHECK_S)
+                        if staged and retry > now
+                        else max(now + 1, retry)
+                    )
                     await self.report(
                         job,
                         "cooldown" if retry > now else "discovery",
