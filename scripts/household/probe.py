@@ -415,13 +415,22 @@ def argparse_main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--mode",
-        choices=("legacy", "health", "concurrent", "request", "demand"),
+        choices=("legacy", "health", "concurrent", "request", "demand", "identity"),
         default="legacy",
     )
     parser.add_argument("--case")
     parser.add_argument("--cases", default="")
     args = parser.parse_args(argv)
-    if args.mode == "health":
+    if args.mode == "identity":
+        print(
+            json.dumps(
+                {
+                    "tv": search(TV, expected=len(EXPECTED))["results"],
+                    "movie": search(MOVIE)["results"],
+                }
+            )
+        )
+    elif args.mode == "health":
         print(json.dumps(wait_health()))
     elif args.mode == "demand":
         print(json.dumps(demand_report()))

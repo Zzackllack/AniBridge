@@ -64,7 +64,7 @@ ANIBRIDGE_DOWNLOADS=./downloads
 
 Keep config, API state, collector ledger, published revisions and demand on
 local Docker volumes. NFS, SMB and some Docker Desktop bind mounts cannot
-exclude a second SQLite writer reliably. The queue retains normalized searches.
+exclude a second SQLite writer reliably. The private queue stores normalized searches while pending and during the short retry cooldown.
 Protect these volumes and backups like private credentials. Changing the
 project name or Docker context selects different storage.
 
@@ -79,7 +79,8 @@ credentials and installation markers alone.
   "providers": ["aniworld.to", "s.to", "filmo.to"],
   "languages": ["de-dub", "en-dub", "de-sub", "en-sub"],
   "streaming": "no",
-  "secure_cookies": false
+  "secure_cookies": false,
+  "indexing_profile": "balanced"
 }
 ```
 
@@ -90,12 +91,32 @@ Direct STRM links need access to the video host from the player. Set
 `secure_cookies` to true behind HTTPS. Plain HTTP clients cannot send secure
 cookies. Timezone and ownership belong in the Compose environment.
 
-For split, substitute `api` in the export command and `initialize` in
-the import command. Stop writers before applying settings.
+### Choose how much to index
+
+| Profile | What happens between searches |
+| --- | --- |
+| `lightweight` | Lists titles progressively. Fetches new details and mappings on request, retries failed checks and maintains prepared content. Use this on a small host or metered connection. |
+| `balanced` | New installation default. Favors recent releases and requested titles while filling gaps and refreshing older titles. |
+| `complete` | Brings deferred seasons and episodes forward and reserves more capacity for mapping new titles and reconciling old pages. |
+
+All three honor the same upstream request limits, canonical checks and language
+choices. Complete can take weeks and cannot guarantee a match or a playable
+offer. Older household settings without this key retain full background
+collection (`complete`). A profile change preserves existing work and releases.
+
+To change just the profile, export your current preferences with the new
+value below. For other changes, edit the exported file before applying it.
+For split, substitute `api` in the export command and `initialize` in the import
+command. Finish active downloads first. Stop writers before applying settings.
 
 ```sh
-docker compose exec -T anibridge cat /config/settings.json > settings.json
-# Edit settings.json in a text editor.
+docker compose exec -T anibridge python -c '
+import json
+with open("/config/settings.json") as source:
+    settings = json.load(source)
+settings["indexing_profile"] = "lightweight"
+print(json.dumps(settings, indent=2))
+' > settings.json
 docker compose down
 docker compose run --rm --no-deps -T --entrypoint python anibridge -m household.configure apply < settings.json
 docker compose up -d
@@ -110,17 +131,37 @@ For split, substitute `api` for `anibridge`.
 ```sh
 docker compose exec anibridge python -m household.prepare episode 81189 1 1
 docker compose exec anibridge python -m household.prepare movie 10331
+docker compose exec anibridge python -m household.prepare season 81189 1
 ```
 
 An episode uses TVDB ID, season and episode. A movie uses TMDB ID.
+Season preparation checks one bounded results page and always reports partial
+coverage. Prepare missing episodes individually. Season zero selects specials
+when the provider and canonical source agree.
 Only a verified ID and, for TV, matching coordinates
 can produce success. Preparation issues a bounded local Torznab search. It
 does not grab media. Initial listing discovery, detail checks, mapping and
 validated publication take time. Exit 2 means no verified match yet. Check
-status, allow at least a minute, then retry. Priority work can outlive the
+the printed phase and retry time. Repeat the command or run a manual search
+in the client. Do not rely on Sonarr or Radarr to retry automatically. Priority work can outlive the
 10-second wait. Pending requests expire after two minutes and completed work
 can cool down for five minutes. Repeated searches cannot bypass provider limits.
-Broad queries and RSS never initiate a crawl.
+Up to three callers per API process can wait for publication. Other callers
+may get an empty response sooner. Broad queries and RSS never initiate a crawl.
+
+Run `docker compose exec anibridge python -m household.status` to see the
+profile, pending phases, queue age and readable revisions. On split, use
+`api` and the collector status command above for discovery and mapping counts.
+
+- During discovery, a movie may still be on a later listing page. The collector
+  keeps its place. Repeating the search cannot force a full traversal.
+- During mapping, check the exact ID, year and episode order. A title hint
+  alone cannot settle a remake or a numbering conflict.
+- During publication, let validation finish. If it stalls, check free space,
+  collector logs and the last readable revision.
+- For a published revision with no match, check the category, language,
+  coordinates and offers. A healthy reader does not establish availability.
+  If there is no recent queue entry, the cause may be unknown.
 
 The collector needs outbound HTTPS to enabled catalog sites, Skyhook for TV
 metadata and Radarr's public metadata service for movies. This is separate
@@ -138,8 +179,14 @@ in your password manager. Use `api` for split.
 docker compose exec anibridge python -m household.configure clients
 ```
 
-Sonarr can reject an empty category feed. First confirm at least one real
-release in the category. For local clients use Torznab URL
+Sonarr and Prowlarr can reject an empty feed. Prepare one known release in
+the category first. This can be a different title from the one you want.
+In Sonarr or Radarr, add a Torznab custom indexer, enter the URL and indexer
+key below, then test and save. To route searches through Prowlarr instead,
+add a Generic Torznab indexer there. Use its Torznab feed URL and Prowlarr
+key in the importing client. Keep these client keys out of AniBridge.
+
+For local clients use Torznab URL
 `http://127.0.0.1:8000/torznab`, API path `/api`, TV categories 5000/5070
 and movie category 2000. Allow more than 15 seconds per search. The
 qBittorrent-compatible download client uses the same host and port.

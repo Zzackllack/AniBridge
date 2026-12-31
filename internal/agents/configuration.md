@@ -237,3 +237,12 @@ cadence. This can delay the published observation age, never invents a newer
 observation timestamp, and is not a provider freshness SLA. Older worker images
 reject the new key: remove it from both initializer and volume configs before
 rolling back. No API environment variable changes.
+
+## Household indexing
+
+Use `indexing_profile` in household settings. New installations use `balanced`,
+legacy household files without the key keep full collection (`complete`) and
+standalone worker configs without it retain their legacy scheduler. Preserve
+`worker_config_v1` for generated-file recognition. Change settings with stopped
+writers as described in the [household guide](../../docs/src/guide/household.md).
+Profiles never relax identity, availability, language or upstream admission checks.
