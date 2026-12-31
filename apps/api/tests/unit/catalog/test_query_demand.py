@@ -667,6 +667,7 @@ def test_slow_projection_outliving_deadline_keeps_sibling_hit_and_directory(
             )
         except asyncio.CancelledError:
             observed["cancellations"] += 1
+            observed["cancelling"] = asyncio.current_task().cancelling()
             raise
 
     search, _ = make_search(
@@ -697,6 +698,7 @@ def test_slow_projection_outliving_deadline_keeps_sibling_hit_and_directory(
 
     asyncio.run(run())
     assert observed["cancellations"] == 1
+    assert observed["cancelling"] == 1
     assert observed["exists_at_thread_exit"] is True
     assert not observed["path"].exists()
 
@@ -714,7 +716,7 @@ def test_outer_cancellation_cancels_pending_providers_once(tmp_path):
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
-                cancelled.append(provider)
+                cancelled.append((provider, asyncio.current_task().cancelling()))
                 raise
 
         return run
@@ -737,4 +739,5 @@ def test_outer_cancellation_cancels_pending_providers_once(tmp_path):
         assert search.active == 0 and search.waiters == 0
 
     asyncio.run(run())
-    assert sorted(cancelled) == ["aniworld.to", "s.to"]
+    assert sorted(provider for provider, _ in cancelled) == ["aniworld.to", "s.to"]
+    assert all(count == 1 for _, count in cancelled)

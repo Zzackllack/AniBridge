@@ -46,9 +46,14 @@ async def settle_pending() -> None:
     """Finish detached provider cleanup before the event loop shuts down."""
     while _DETACHED:
         pending = tuple(_DETACHED)
-        _DETACHED.difference_update(pending)
-        await asyncio.gather(*pending, return_exceptions=True)
-        for task in pending:
+        # Shielding keeps a cancelled shutdown from cancelling provider tasks
+        # a second time; they stay tracked until their cleanup really finishes.
+        await asyncio.gather(
+            *(asyncio.shield(task) for task in pending), return_exceptions=True
+        )
+        done = {task for task in pending if task.done()}
+        _DETACHED.difference_update(done)
+        for task in done:
             _consume(task)
 
 
