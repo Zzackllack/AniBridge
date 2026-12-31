@@ -15,7 +15,7 @@ from catalog_worker.aniworld import Link, Page
 from catalog_worker.canonical import Enricher
 from catalog_worker.collector import Collector, Ready
 from catalog_worker.config import load
-from catalog_worker.demand_runner import DemandRunner
+from catalog_worker.demand_runner import DemandRunner, Progress
 from catalog_worker.read_catalog import publish, read_pointer
 from catalog_worker.state import State
 
@@ -253,6 +253,37 @@ def test_staged_listing_rechecks_local_candidates_before_expiry(tmp_path, monkey
         assert state.meta()["blocked_until"] == 0
         assert not state.db.execute("SELECT 1 FROM request_start").fetchone()
         assert demand.status(tmp_path, key, clock[0]) == "pending"
+    finally:
+        state.close()
+
+
+def test_remapped_episode_waits_for_provider_cooldown(tmp_path, monkeypatch):
+    from catalog_worker import demand_runner
+
+    config, state, key = prepare(tmp_path)
+    now = int(time.time())
+    calls = iter((None, EPISODE))
+    monkeypatch.setattr(demand_runner, "next_path", lambda *args, **kwargs: next(calls))
+    collector = Collector(config, state, fetcher=object())
+    enricher = Enricher(config.canonical_sources)
+
+    async def fake_tick(state, now, *, title_id=None):
+        enricher.last_work = "unchanged"
+        enricher.retry_after = 0
+        return True
+
+    monkeypatch.setattr(enricher, "tick", fake_tick)
+    runner = DemandRunner(tmp_path, collector, enricher, asyncio.Event())
+    tid = identity.title_id(SITE, TITLE)
+    progress = Progress(title_id=tid)
+    runner.progress[key] = progress
+    with state.db:
+        state.db.execute("UPDATE worker_meta SET blocked_until=?", (now + 60,))
+    try:
+        asyncio.run(runner.step())
+        assert collector.priority_path is None
+        assert progress.paths == set()
+        assert progress.resume_at >= now + 60
     finally:
         state.close()
 

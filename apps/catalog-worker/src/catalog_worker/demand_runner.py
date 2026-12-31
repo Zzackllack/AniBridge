@@ -306,6 +306,9 @@ class DemandRunner:
                 fresh_s=self.collector.config.limits["active_interval_s"],
             )
             if mapped and mapped not in progress.paths:
+                blocked = state.meta()["blocked_until"]
+                if blocked > now:
+                    raise AdmissionDeferred(blocked - now)
                 self.collector.priority_path = mapped
                 progress.paths.add(mapped)
                 await self.report(job, "detail")
