@@ -24,6 +24,7 @@ from .config import Config
 from .demand_paths import deferred_descendant
 from .fetch_slot import FetchSlot
 from .listing import Links, Traversal
+from .policy import policy_for
 from .signals import Signals
 from .state import State
 from .transactions import atomic
@@ -80,6 +81,7 @@ class Collector:
             fetcher,
             clock,
         )
+        self.policy = policy_for(config.indexing_profile)
 
     async def before_request(
         self,
@@ -102,7 +104,10 @@ class Collector:
             if blocked > now and blocked != circuit_lease:
                 raise AdmissionDeferred(math.ceil(blocked - now))
             budget = self.state.budget_delay(
-                now, limits["provider_requests_per_hour"], reconciliation=reconciliation
+                now,
+                limits["provider_requests_per_hour"],
+                reconciliation=reconciliation,
+                reconciliation_divisor=self.policy.reconciliation_divisor,
             )
             if budget:
                 raise AdmissionDeferred(budget)
@@ -111,6 +116,7 @@ class Collector:
                 self.config.provider_interval(self.state.provider),
                 limits["provider_requests_per_hour"],
                 reconciliation=reconciliation,
+                reconciliation_divisor=self.policy.reconciliation_divisor,
             )
             if delay:
                 # A redirect resumes in this transport attempt. Restarting the
@@ -127,6 +133,7 @@ class Collector:
                 self.config.provider_interval(self.state.provider),
                 limits["provider_requests_per_hour"],
                 reconciliation=reconciliation,
+                reconciliation_divisor=self.policy.reconciliation_divisor,
             ):
                 return
 
@@ -162,6 +169,12 @@ class Collector:
                 "UPDATE work SET lease_until=? WHERE path=?",
                 (now + self.config.limits["title_deadline_s"], row["path"]),
             )
+            if self.policy.recent_requests:
+                recent = self.state.recent_titles
+                recent.pop(row["title_id"], None)
+                if len(recent) >= 32:
+                    del recent[next(iter(recent))]
+                recent[row["title_id"]] = now + 300
             # A demand claim must discover children immediately. The existing
             # targeted flag means RSS-only and would defer them for a week.
             return {**dict(row), "incremental": True, "interactive": True}
@@ -186,6 +199,7 @@ class Collector:
             priority is None
             and bool(meta["listing_checked_at"])
             and signal_allowed
+            and self.policy.signal_background
             and Signals(state).reserve(
                 now, config.providers[state.provider], config.limits["title_deadline_s"]
             )
@@ -208,6 +222,7 @@ class Collector:
                 hourly=config.provider_limits(state.provider)[
                     "provider_requests_per_hour"
                 ],
+                policy=self.policy,
             )
         )
         if not listing and not recent and work is None:

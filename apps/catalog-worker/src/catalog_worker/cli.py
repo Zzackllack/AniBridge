@@ -20,6 +20,7 @@ from .config import load
 from .demand_runner import DemandRunner
 from .events import Events
 from .pipeline import Pipeline
+from .policy import policy_for
 from .publication_retry import PublicationGate, publish_loop, publish_once
 from .publication_state import due
 from .read_catalog import provider_root
@@ -69,6 +70,7 @@ async def collect(path: Path, once: bool) -> None:
             descriptor_budget=max(
                 64 * 1024**2, config.limits["state_disk_bytes"] // 16
             ),
+            policy=policy_for(config.indexing_profile),
         )
         loop = asyncio.get_running_loop()
         loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
@@ -233,6 +235,7 @@ async def collect_title(
             descriptor_budget=max(
                 64 * 1024**2, config.limits["state_disk_bytes"] // 16
             ),
+            policy=policy_for(config.indexing_profile),
         )
         try:
             async with asyncio.timeout(120):

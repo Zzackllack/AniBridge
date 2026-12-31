@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 from catalog_core.identity import PROVIDERS
 from catalog_core.json_codec import fields, integer, loads, require
 
+from .policy import INDEXING_PROFILES
+
 MIB, GIB = 1024**2, 1024**3
 LIMITS = {
     "canonical_requests_per_minute": (30, 4, 120),
@@ -48,6 +50,7 @@ class Config:
     publication_sources: frozenset[str] = frozenset()
     sitemap_origins: dict[str, list[str]] = field(default_factory=dict)
     provider_settings: dict[str, dict] = field(default_factory=dict)
+    indexing_profile: str = "legacy"
 
     def provider_limits(self, provider: str) -> dict[str, int]:
         overrides = self.provider_settings.get(provider, {}).get("limits", {})
@@ -99,6 +102,7 @@ def load(path: Path) -> Config:
             "sitemap_origins",
             "signing_key_file",
             "provider_settings",
+            "indexing_profile",
         },
     )
     providers = raw["providers"]
@@ -251,6 +255,17 @@ def load(path: Path) -> Config:
                     value == providers[provider].rstrip("/") + "/",
                     "invalid referer origin",
                 )
+    # A missing key keeps the pre-profile scheduling behavior. Explicit
+    # profiles are lowercase and validated here so a typo cannot silently
+    # select the wrong crawl policy.
+    if "indexing_profile" not in raw:
+        profile = "legacy"
+    else:
+        profile = raw["indexing_profile"]
+        require(
+            type(profile) is str and profile in INDEXING_PROFILES,
+            "invalid indexing profile",
+        )
     # Metadata serving is cleartext HTTP with one shared bearer token. Default to
     # loopback; an exposed container/overlay bind must be an explicit operator
     # choice in worker.json (never inferred from an absent field).
@@ -269,4 +284,5 @@ def load(path: Path) -> Config:
         frozenset(approved),
         sitemap_origins,
         settings,
+        profile,
     )

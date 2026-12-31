@@ -11,12 +11,18 @@ ORIGINS = {
     "filmo.to": "https://filmo.to",
     "megakino": "https://megakino1.to",
 }
+INDEXING_PROFILES = ("lightweight", "balanced", "complete")
+# Household-v1 predates profiles and always pursued complete background collection.
+LEGACY_INDEXING_PROFILE = "complete"
+DEFAULT_INDEXING_PROFILE = "balanced"
 DEFAULTS = {
     "providers": ["aniworld.to", "s.to", "filmo.to"],
     "languages": list(LANGUAGES),
     "streaming": "no",
     "secure_cookies": False,
+    "indexing_profile": DEFAULT_INDEXING_PROFILE,
 }
+LEGACY_KEYS = frozenset(DEFAULTS) - {"indexing_profile"}
 SOURCE = "household-v1"
 CREDENTIALS = (
     "INDEXER_API_KEY",
@@ -26,9 +32,21 @@ CREDENTIALS = (
 )
 
 
+def indexing_profile(settings: dict) -> str:
+    value = settings.get("indexing_profile", LEGACY_INDEXING_PROFILE)
+    if not isinstance(value, str) or value not in INDEXING_PROFILES:
+        raise ValueError(
+            f"indexing_profile must be one of {', '.join(INDEXING_PROFILES)}"
+        )
+    return value
+
+
 def load_settings(path: Path) -> dict:
     settings = json.loads(path.read_bytes())
-    if not isinstance(settings, dict) or settings.keys() != DEFAULTS.keys():
+    if not isinstance(settings, dict) or frozenset(settings) not in (
+        LEGACY_KEYS,
+        frozenset(DEFAULTS),
+    ):
         raise ValueError("check settings.json keys against the household example")
     for option, allowed in (("providers", ORIGINS), ("languages", LANGUAGES)):
         values = settings[option]
@@ -43,11 +61,40 @@ def load_settings(path: Path) -> dict:
         raise ValueError("streaming must be no, only or both")
     if not isinstance(settings["secure_cookies"], bool):
         raise ValueError("secure_cookies must be a boolean")
+    # Keep old files without the key untouched; they retain complete intent.
+    settings["indexing_profile"] = indexing_profile(settings)
     return settings
 
 
 def worker_config(settings: dict, mode: str) -> dict:
-    return worker_config_v1(settings, mode)
+    config = worker_config_v1(settings, mode)
+    config["indexing_profile"] = indexing_profile(settings)
+    return config
+
+
+def generated_worker_config(previous: object, settings: dict) -> bool:
+    """Recognize frozen v1 and current generated shapes after settings drift."""
+    if not isinstance(previous, dict) or not isinstance(
+        previous.get("providers"), dict
+    ):
+        return False
+    providers = list(previous["providers"])
+    if not providers or not set(providers) <= ORIGINS.keys():
+        return False
+    old = dict(settings, providers=providers)
+    if previous in (
+        worker_config_v1(old, "aio"),
+        worker_config_v1(old, "split"),
+    ):
+        return True
+    profile = previous.get("indexing_profile")
+    if not isinstance(profile, str) or profile not in INDEXING_PROFILES:
+        return False
+    current = dict(old, indexing_profile=profile)
+    return previous in (
+        worker_config(current, "aio"),
+        worker_config(current, "split"),
+    )
 
 
 def worker_config_v1(settings: dict, mode: str) -> dict:

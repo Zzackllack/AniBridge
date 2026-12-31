@@ -5,12 +5,17 @@ import time
 from contextlib import closing
 
 from .config import Config
+from .policy import policy_for
 from .progress import measure
 from .storage import status
 
 
 def report(config: Config) -> dict:
-    result = {"storage": status(config), "providers": {}}
+    result = {
+        "storage": status(config),
+        "providers": {},
+        "indexing_profile": config.indexing_profile,
+    }
     now = int(time.time())
     for provider in config.providers:
         filename = config.state_dir / f"{provider}.sqlite"
@@ -73,7 +78,9 @@ def report(config: Config) -> dict:
                 (signal["gap_since"], signal["gap_since"]),
             ).fetchone()[0]
             signal["reconciliation_request_budget_per_hour"] = max(
-                1, config.provider_limits(provider)["provider_requests_per_hour"] // 5
+                1,
+                config.provider_limits(provider)["provider_requests_per_hour"]
+                // policy_for(config.indexing_profile).reconciliation_divisor,
             )
             progress = measure(db, meta, now)
             result["providers"][provider] = {

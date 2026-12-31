@@ -14,6 +14,7 @@ from catalog_core.json_codec import dumps, require
 
 from .adapters import adapter
 from .aniworld import Page
+from .policy import IndexingPolicy
 from .state_migrations import initialize
 from .transactions import atomic
 
@@ -35,6 +36,8 @@ class State:
         self.db.execute("PRAGMA mmap_size=0")
         self.provider = provider
         self.batch_probe_after = 0
+        # A small, disposable preference, never a permanent search log.
+        self.recent_titles: dict[str, int] = {}
 
     def close(self) -> None:
         self.db.close()
@@ -54,7 +57,12 @@ class State:
         return now
 
     def budget_delay(
-        self, now: float, hourly: int, *, reconciliation: bool = False
+        self,
+        now: float,
+        hourly: int,
+        *,
+        reconciliation: bool = False,
+        reconciliation_divisor: int = 5,
     ) -> int:
         """Hourly exhaustion is durable deferral, separate from brief start spacing."""
         count, first = self.db.execute(
@@ -66,13 +74,19 @@ class State:
                 "SELECT count(*),min(at) FROM reconciliation_start WHERE at>?",
                 (now - 3600,),
             ).fetchone()
-            if count >= max(1, hourly // 5):
+            if count >= max(1, hourly // reconciliation_divisor):
                 delay = max(delay, first + 3600 - now)
         # Durable work deadlines use whole seconds; never shorten an hourly wait.
         return max(0, math.ceil(delay))
 
     def request_delay(
-        self, now: float, interval: float, hourly: int, *, reconciliation: bool = False
+        self,
+        now: float,
+        interval: float,
+        hourly: int,
+        *,
+        reconciliation: bool = False,
+        reconciliation_divisor: int = 5,
     ) -> float:
         last = self.db.execute(
             "SELECT max(at) FROM request_start WHERE at>?", (now - 3600,)
@@ -80,7 +94,12 @@ class State:
         return max(
             0,
             (last or 0) + interval - now,
-            self.budget_delay(now, hourly, reconciliation=reconciliation),
+            self.budget_delay(
+                now,
+                hourly,
+                reconciliation=reconciliation,
+                reconciliation_divisor=reconciliation_divisor,
+            ),
         )
 
     def defer(self, plan, now: int, seconds: int) -> None:
@@ -111,7 +130,13 @@ class State:
         self.db.execute("UPDATE worker_meta SET block_count=0 WHERE blocked_until=0")
 
     def allow_request(
-        self, now: float, interval: float, hourly: int, *, reconciliation: bool = False
+        self,
+        now: float,
+        interval: float,
+        hourly: int,
+        *,
+        reconciliation: bool = False,
+        reconciliation_divisor: int = 5,
     ) -> bool:
         with atomic(self.db):
             self.db.execute("DELETE FROM request_start WHERE at<=?", (now - 3600,))
@@ -120,7 +145,7 @@ class State:
             )
             if reconciliation and self.db.execute(
                 "SELECT count(*) FROM reconciliation_start"
-            ).fetchone()[0] >= max(1, hourly // 5):
+            ).fetchone()[0] >= max(1, hourly // reconciliation_divisor):
                 return False
             count, last = self.db.execute(
                 "SELECT count(*),max(at) FROM request_start"
@@ -292,6 +317,7 @@ class State:
         reconciliation_s: int = 604800,
         hourly: int = 1200,
         active_s: int = 14400,
+        policy: IndexingPolicy | None = None,
     ) -> dict | None:
         """Reserve every fifth slot for the oldest new/historical work.
 
@@ -313,7 +339,13 @@ class State:
                 from .signals import Signals
 
                 row = Signals(self).claim(
-                    now, slot, lease_s, reconciliation_s, hourly, active_s
+                    now,
+                    slot,
+                    lease_s,
+                    reconciliation_s,
+                    hourly,
+                    active_s,
+                    policy=policy,
                 )
                 if row is not None:
                     self.db.execute("UPDATE scheduler SET slot=slot+1")

@@ -13,6 +13,7 @@ from catalog_core.json_codec import require
 from catalog_core.providers.recent import Window, signal_path
 
 from .aniworld import Link
+from .policy import LEGACY, IndexingPolicy
 
 if TYPE_CHECKING:
     from .state import State
@@ -223,21 +224,78 @@ class Signals:
         reconciliation_s: int,
         hourly: int,
         active_s: int = 14400,
+        *,
+        policy: IndexingPolicy | None = None,
     ) -> dict | None:
+        policy = policy or LEGACY
         # Megakino's sitemap includes series without a supported detail route.
         supported = (
             " AND w.path LIKE '/films/%'" if self.state.provider == "megakino" else ""
         )
 
         def targeted():
+            # A stopped change to Lightweight freezes unstarted feed hints.
+            # Finish already attempted work at its original retry deadline.
+            retry = (
+                ""
+                if policy.targeted_background
+                else " AND (p.failures>0 OR w.failures>0 OR w.checked_at IS NOT NULL)"
+            )
             return self.db.execute(
                 "SELECT w.*,p.generation AS signal_generation FROM signal_pending p JOIN work w USING(path) "
-                f"WHERE p.due<=? AND p.failures<? AND w.due<=? AND w.lease_until<=?{supported} "
+                f"WHERE p.due<=? AND p.failures<? AND w.due<=? AND w.lease_until<=?{supported}{retry} "
                 "ORDER BY CASE w.kind WHEN 'title' THEN 0 WHEN 'season' THEN 1 ELSE 2 END,p.first_observed,w.path LIMIT 1",
                 (now, MAX_EXPECTED_MISSES, now, now),
             ).fetchone()
 
+        def deferred_new():
+            if not policy.deferred_background:
+                return None
+            # Recent hints avoid a synchronous whole-series fanout by deferring
+            # unrelated new descendants. Once due bootstrap work is exhausted,
+            # fill that retained backlog instead of idling for a week. Failures
+            # and targeted hints keep their explicit retry/cooldown deadlines.
+            # Older standalone installs also admit deferred movie titles.
+            # Household profiles only pull forward parked RSS descendants,
+            # never short admission delays or the hourly budget clock.
+            descendants = (
+                "" if policy is LEGACY else " AND kind IN ('episode','season')"
+            )
+            cutoff = now if policy is LEGACY else now + 3600
+            return self.db.execute(
+                f"SELECT * FROM work w WHERE checked_at IS NULL{descendants} AND failures=0 AND due>? AND lease_until<=?{supported} "
+                "AND NOT EXISTS(SELECT 1 FROM omissions o WHERE o.kind='title' AND o.id=w.title_id AND o.tombstoned=1) "
+                "AND NOT EXISTS(SELECT 1 FROM signal_pending p WHERE p.path=w.path AND p.failures<?) ORDER BY due,path LIMIT 1",
+                (cutoff, now, MAX_EXPECTED_MISSES),
+            ).fetchone()
+
+        def follow_up():
+            # One extra due page per recently requested title. Preserve the
+            # normal new-work, feed and history turns under continuous load.
+            recent = self.state.recent_titles
+            while recent:
+                tid = next(iter(recent))
+                if recent.pop(tid) <= now:
+                    continue
+                row = self.db.execute(
+                    f"""SELECT w.* FROM work w
+                       WHERE w.title_id=? AND w.checked_at IS NULL AND w.due<=?
+                       AND w.lease_until<=? AND w.failures=0{supported}
+                       AND NOT EXISTS (SELECT 1 FROM signal_pending p WHERE p.path=w.path)
+                       AND NOT EXISTS (SELECT 1 FROM omissions o WHERE o.kind='title'
+                                       AND o.id=w.title_id AND o.tombstoned=1)
+                       ORDER BY w.due,w.path LIMIT 1""",
+                    (tid, now, now),
+                ).fetchone()
+                if row:
+                    return row
+            return None
+
         def new():
+            if slot % 5 == 2 and policy.recent_requests:
+                preferred = follow_up()
+                if preferred:
+                    return preferred
             # Upgrade backlog: one fresh season observation can replace many
             # never-checked episode pages. Checkpoint even unsupported rows so
             # the fallback does not repeatedly fetch the same season.
@@ -246,7 +304,8 @@ class Signals:
             # before every episode claim (1.71s across 16 pilot-size probes).
             # Cache only the empty local probe for a minute, not provider data.
             if (
-                self.state.provider != "megakino"
+                policy.batch_bootstrap
+                and self.state.provider != "megakino"
                 and now >= self.state.batch_probe_after
             ):
                 batch = self.db.execute(
@@ -260,24 +319,20 @@ class Signals:
                     self.state.batch_probe_after = now + 60
             if batch is not None:
                 return batch
-            return self.db.execute(
-                f"SELECT * FROM work w WHERE checked_at IS NULL AND due<=? AND lease_until<=?{supported} "
+            eligibility = (
+                "checked_at IS NULL AND due<=? AND lease_until<=?"
+                if policy.unchecked_background
+                else "checked_at IS NULL AND failures>0 AND due<=? AND lease_until<=?"
+            )
+            row = self.db.execute(
+                f"SELECT * FROM work w WHERE {eligibility}{supported} "
                 "AND NOT EXISTS(SELECT 1 FROM omissions o WHERE o.kind='title' AND o.id=w.title_id AND o.tombstoned=1) "
                 "AND NOT EXISTS(SELECT 1 FROM signal_pending p WHERE p.path=w.path AND p.failures<?) ORDER BY due,path LIMIT 1",
                 (now, now, MAX_EXPECTED_MISSES),
             ).fetchone()
-
-        def deferred_new():
-            # Recent hints avoid a synchronous whole-series fanout by deferring
-            # unrelated new descendants. Once due bootstrap work is exhausted,
-            # fill that retained backlog instead of idling for a week. Failures
-            # and targeted hints keep their explicit retry/cooldown deadlines.
-            return self.db.execute(
-                f"SELECT * FROM work w WHERE checked_at IS NULL AND failures=0 AND due>? AND lease_until<=?{supported} "
-                "AND NOT EXISTS(SELECT 1 FROM omissions o WHERE o.kind='title' AND o.id=w.title_id AND o.tombstoned=1) "
-                "AND NOT EXISTS(SELECT 1 FROM signal_pending p WHERE p.path=w.path AND p.failures<?) ORDER BY due,path LIMIT 1",
-                (now, now, MAX_EXPECTED_MISSES),
-            ).fetchone()
+            if row is None and policy.deferred_in_new:
+                return deferred_new()
+            return row
 
         def history():
             self.db.execute(
@@ -285,7 +340,7 @@ class Signals:
             )
             if self.db.execute("SELECT count(*) FROM reconciliation_start").fetchone()[
                 0
-            ] >= max(1, hourly // 5):
+            ] >= max(1, hourly // policy.reconciliation_divisor):
                 return None
             return self.db.execute(
                 "SELECT w.* FROM work w JOIN title_schedule s USING(title_id) "
@@ -307,15 +362,16 @@ class Signals:
                 ),
             ).fetchone()
 
-        choices = (
-            (history, new, targeted)
-            if slot % 5 == 4
-            else (new, targeted, history)
-            if slot % 5 in (2, 3)
-            else (targeted, new, history)
+        choosers = {"targeted": targeted, "new": new, "history": history}
+        row = next(
+            (
+                row
+                for name in policy.signal_choices(slot)
+                if (row := choosers[name]()) is not None
+            ),
+            None,
         )
-        row = next((row for choose in choices if (row := choose()) is not None), None)
-        if row is None:
+        if row is None and not policy.deferred_in_new:
             row = deferred_new()
         if row is None:
             return None

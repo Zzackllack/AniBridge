@@ -16,10 +16,9 @@ from catalog_core.files import ProcessLock, atomic_write, fsync_directory
 from .settings import (
     CREDENTIALS,
     DEFAULTS,
-    ORIGINS,
+    generated_worker_config,
     load_settings,
     worker_config,
-    worker_config_v1,
 )
 
 MANAGED = ("config", "data", "state", "read", "demand")
@@ -158,7 +157,7 @@ def provision(root: Path, mode: str) -> None:
         raise ValueError("invalid credentials. Restore the private files from backup")
     desired = worker_config(preferences, mode)
     if not worker.exists() or json.loads(worker.read_bytes()) != desired:
-        if initialized:
+        if worker.exists():
             # Settings and topology can change, but never silently overwrite
             # edits made directly to an advanced worker configuration.
             previous = json.loads(worker.read_bytes())
@@ -168,11 +167,7 @@ def provision(root: Path, mode: str) -> None:
                 raise ValueError(
                     "unrecognized worker.json. Restore the generated configuration"
                 )
-            old = dict(preferences, providers=list(previous["providers"]))
-            if not set(old["providers"]) <= ORIGINS.keys() or previous not in (
-                worker_config_v1(old, "split"),
-                worker_config_v1(old, "aio"),
-            ):
+            if not generated_worker_config(previous, preferences):
                 raise ValueError(
                     "worker.json was edited. Restore it and edit settings.json instead"
                 )
