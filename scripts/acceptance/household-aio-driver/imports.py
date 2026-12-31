@@ -78,11 +78,18 @@ def wait_download(
 
                     def refreshed_command():
                         record = pilot_filmo.get_json(client, f"/command/{command_id}")
-                        if record["status"] in {"completed", "failed"}:
+                        if record["status"] in {"completed", "failed", "aborted"}:
                             return record
                         return None
 
-                    poll(refreshed_command, 20, 1, "Sonarr refresh command timed out")
+                    refresh_record = poll(
+                        refreshed_command, 20, 1, "Sonarr refresh command timed out"
+                    )
+                    if refresh_record["status"] != "completed":
+                        raise RuntimeError(
+                            "Sonarr refresh command ended with status "
+                            f"{refresh_record['status']}"
+                        )
                 queue = pilot_filmo.get_json(
                     client, "/queue", includeUnknownSeriesItems="true"
                 )
