@@ -1,5 +1,6 @@
 """Household indexing profiles stay compatible with old presets and local edits."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -187,6 +188,40 @@ def test_interrupted_profile_transition_resumes(household, monkeypatch):
         assert worker["indexing_profile"] == profile
         assert worker["bind_host"] == host
         assert (root / "data/credentials.json").read_bytes() == credentials
+
+
+def test_interrupted_receipt_write_recovers_after_settings_change(
+    household, monkeypatch
+):
+    setup, configure, _, root = household
+    setup.initialize("aio", root)
+    config = root / "config"
+    custom = dict(read_json(config / "settings.json"), indexing_profile="lightweight")
+    apply_settings(root, configure, custom)
+    original = setup.atomic_write
+
+    def interrupt(path, data):
+        if path.name == "worker.sha256":
+            raise OSError("interrupted receipt")
+        original(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(setup, "atomic_write", interrupt)
+        with pytest.raises(OSError, match="interrupted receipt"):
+            setup.initialize("aio", root)
+    assert read_json(config / "worker.json")["indexing_profile"] == "lightweight"
+    assert (config / "worker.sha256").read_bytes() != hashlib.sha256(
+        (config / "worker.json").read_bytes()
+    ).hexdigest().encode()
+
+    custom["indexing_profile"] = "complete"
+    apply_settings(root, configure, custom)
+    setup.initialize("aio", root)
+    worker = read_json(config / "worker.json")
+    assert worker["indexing_profile"] == "complete"
+    digest = hashlib.sha256((config / "worker.json").read_bytes()).hexdigest().encode()
+    assert (config / "worker.sha256").read_bytes() == digest
+    assert not (config / "worker.intent").exists()
 
 
 @pytest.mark.parametrize("profile", ["Balanced", "fast", "", None, 1, ["balanced"]])
