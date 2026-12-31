@@ -210,7 +210,11 @@ def movie_main(result: dict) -> None:
                 return record
             return None
 
-        poll(command_done, 120, 1, "Radarr import command timed out")
+        command_record = poll(command_done, 120, 1, "Radarr import command timed out")
+        if command_record["status"] != "completed":
+            raise RuntimeError(
+                f"Radarr import command ended with status {command_record['status']}"
+            )
 
         def imported():
             current = pilot_filmo.get_json(radarr, f"/movie/{movie['id']}")

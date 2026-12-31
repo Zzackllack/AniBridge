@@ -229,11 +229,15 @@ def tv_main(result: dict) -> None:
 
         def command_done():
             record = pilot_filmo.get_json(sonarr, f"/command/{command['id']}")
-            if record["status"] in {"completed", "failed"}:
+            if record["status"] in {"completed", "failed", "aborted"}:
                 return record
             return None
 
-        poll(command_done, 90, 1, "Sonarr import command timed out")
+        command_record = poll(command_done, 90, 1, "Sonarr import command timed out")
+        if command_record["status"] != "completed":
+            raise RuntimeError(
+                f"Sonarr import command ended with status {command_record['status']}"
+            )
 
         def imported():
             files = pilot_filmo.get_json(sonarr, "/episodefile", seriesId=series["id"])
