@@ -124,7 +124,7 @@ class DemandRunner:
                 if not progress.publication_failures
                 else "publication_failed"
             )
-        except OSError, sqlite3.Error, ValueError, TimeoutError:
+        except (OSError, sqlite3.Error, ValueError, TimeoutError):
             phase = "publication_failed"
         progress.resume_at = now + 2 ** min(4, progress.publication_failures)
         progress.publication_failures += 1
